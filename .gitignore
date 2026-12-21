@@ -221,3 +221,18 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Secrets and local config
+.env
+.env.local
+
+# Local databases
+*.db
+
+# Frontend
+node_modules/
+.next/
+dist/
+
+# Company brief (kept locally for the AI agent only)
+BRIEF.md
