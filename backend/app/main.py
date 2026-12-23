@@ -1,7 +1,9 @@
 from collections import defaultdict
 from contextlib import asynccontextmanager
+import os
 
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -57,6 +59,20 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Twiggy Genie API", lifespan=lifespan)
+
+_raw_cors_origins = os.getenv("CORS_ORIGINS", "*").strip()
+_cors_origins = [o.strip() for o in _raw_cors_origins.split(",") if o.strip()] or ["*"]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
 
 _ALLOWED_SORTS = ("eta", "rating", "price")
 _MIN_QTY = 1
