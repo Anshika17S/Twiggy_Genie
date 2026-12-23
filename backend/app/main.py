@@ -8,6 +8,13 @@ from sqlalchemy.orm import Session
 from .database import get_db, init_db
 from .delivery import cart_eta, eta, get_city_centroid
 from .models import Cart, CartItem, Dish, Restaurant, User, utcnow
+from .order_service import (
+    cancel_order,
+    get_order,
+    list_orders,
+    place_order,
+    preview_order,
+)
 from .safety import dish_allowed
 from .schemas import (
     AddCartItemRequest,
@@ -18,6 +25,9 @@ from .schemas import (
     EvalTokenRequest,
     LoginRequest,
     MenuDishResponse,
+    OrderPreviewResponse,
+    OrderResponse,
+    PlaceOrderRequest,
     ProfileResponse,
     ProfileUpdateRequest,
     RestaurantSearchResult,
@@ -54,9 +64,9 @@ _MAX_QTY = 20
 
 
 def _validate_spice(value: int | None, name: str) -> None:
-    if value is not None and not (1 <= value <= 5):
+    if value is not None and not (0 <= value <= 5):
         raise HTTPException(
-            status_code=400, detail=f"{name} must be between 1 and 5."
+            status_code=400, detail=f"{name} must be between 0 and 5."
         )
 
 
@@ -571,3 +581,53 @@ def clear_cart(
         cart.updated_at = utcnow()
         db.commit()
     return CartResponse(items=[], subtotal=0.0, restaurant=None, eta_minutes=None)
+
+
+@app.post("/api/orders/preview", response_model=OrderPreviewResponse)
+def preview_current_order(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> OrderPreviewResponse:
+    return OrderPreviewResponse.model_validate(preview_order(db, current_user))
+
+
+@app.post("/api/orders", response_model=OrderResponse, status_code=201)
+def create_order(
+    payload: PlaceOrderRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> OrderResponse:
+    return OrderResponse.model_validate(
+        place_order(
+            db,
+            current_user,
+            confirmation_id=payload.confirmation_id,
+            confirm_high_value=payload.confirm_high_value,
+        )
+    )
+
+
+@app.get("/api/orders", response_model=list[OrderResponse])
+def get_my_orders(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[OrderResponse]:
+    return [OrderResponse.model_validate(o) for o in list_orders(db, current_user)]
+
+
+@app.get("/api/orders/{order_id}", response_model=OrderResponse)
+def get_my_order(
+    order_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> OrderResponse:
+    return OrderResponse.model_validate(get_order(db, current_user, order_id))
+
+
+@app.post("/api/orders/{order_id}/cancel", response_model=OrderResponse)
+def cancel_my_order(
+    order_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> OrderResponse:
+    return OrderResponse.model_validate(cancel_order(db, current_user, order_id))

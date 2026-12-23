@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict
 
 
@@ -134,3 +136,46 @@ class CartResponse(BaseModel):
     subtotal: float
     restaurant: CartRestaurantResponse | None = None
     eta_minutes: int | None = None
+
+
+class OrderPreviewItemResponse(BaseModel):
+    dish_id: str
+    name: str
+    price: float
+    quantity: int
+    line_total: float
+    prep_minutes: int
+
+
+class OrderPreviewResponse(BaseModel):
+    confirmation_id: str
+    items: list[OrderPreviewItemResponse]
+    total: float
+    eta_minutes: int
+    expires_at: datetime
+    over_budget: bool
+    requires_high_value_confirm: bool
+
+
+class PlaceOrderRequest(BaseModel):
+    confirmation_id: str
+    confirm_high_value: bool = False
+
+
+class OrderItemResponse(BaseModel):
+    dish_id: str
+    name: str
+    price: float
+    quantity: int
+    line_total: float
+
+
+class OrderResponse(BaseModel):
+    id: int
+    restaurant_id: str
+    status: str
+    total: float
+    eta_minutes: int
+    created_at: datetime
+    updated_at: datetime
+    items: list[OrderItemResponse]
