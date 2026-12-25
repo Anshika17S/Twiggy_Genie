@@ -1,80 +1,41 @@
-\# Twiggy Genie: data model
+# Twiggy Genie: data model
 
+users: id, email (unique, nullable), password_hash (nullable), name,
+  address_text, lat, lng, city, diet (veg|jain|eggetarian|nonveg),
+  allergens (JSON list), default_budget, created_at
 
-
-users: id, email (unique, nullable), password\_hash (nullable), name,
-
-&#x20; address\_text, lat, lng, city, diet (veg|jain|eggetarian|nonveg),
-
-&#x20; allergens (JSON list), default\_budget, created\_at
-
-
-
-auth\_tokens: id, user\_id (FK), token\_hash (sha256 of the random token, unique),
-
-&#x20; created\_at, expires\_at
-
-&#x20; -- one token type: used as the web session token AND the MCP bearer token
-
-
+auth_tokens: id, user_id (FK), token_hash (sha256 of the random token, unique),
+  created_at, expires_at
+  -- one token type: used as the web session token AND the MCP bearer token
 
 restaurants (seeded; keep ids): id (R001..), name, city, cuisine, description,
+  lat, lng, rating, open_hours, is_open, price_band
 
-&#x20; lat, lng, rating, open\_hours, is\_open, price\_band
-
-
-
-dishes (seeded; keep ids): id (D0001..), restaurant\_id (FK), name,
-
-&#x20; veg\_type (veg|egg|nonveg), jain\_friendly, spice\_level, allergens (JSON list),
-
-&#x20; price, prep\_minutes, rating
+dishes (seeded; keep ids): id (D0001..), restaurant_id (FK), name,
+  veg_type (veg|egg|nonveg), jain_friendly, spice_level, allergens (JSON list),
+  price, prep_minutes, rating
 
 
+carts: id, user_id (FK, unique: one active cart per user), restaurant_id (FK, nullable), updated_at
+cart_items: id, cart_id (FK), dish_id (FK), quantity
 
-carts: id, user\_id (FK, unique: one active cart per user), restaurant\_id (FK, nullable), updated\_at
+order_confirmations: id (random), user_id (FK), cart_snapshot (JSON), total,
+  created_at, expires_at, used (bool)      -- used later by preview_order / place_order
 
-cart\_items: id, cart\_id (FK), dish\_id (FK), quantity
+orders: id, user_id (FK), restaurant_id (FK), status (PLACED|ACCEPTED|PREPARING|OUT_FOR_DELIVERY|DELIVERED|CANCELLED),
+  total, eta_minutes, created_at, updated_at
+order_items: id, order_id (FK), dish_id (FK), name, price, quantity
 
+## Diet rules (verified against data/dishes.json and data/intents.json)
+- veg: dish.veg_type == "veg"
+- eggetarian: dish.veg_type in ("veg", "egg")
+- jain: dish.veg_type == "veg" AND dish.jain_friendly == true
+- nonveg: any dish
+- A dish is blocked if ANY of its allergens is in the user's allergens.
 
-
-order\_confirmations: id (random), user\_id (FK), cart\_snapshot (JSON), total,
-
-&#x20; created\_at, expires\_at, used (bool)      -- used later by preview\_order / place\_order
-
-
-
-orders: id, user\_id (FK), restaurant\_id (FK), status (PLACED|ACCEPTED|PREPARING|OUT\_FOR\_DELIVERY|DELIVERED|CANCELLED),
-
-&#x20; total, eta\_minutes, created\_at, updated\_at
-
-order\_items: id, order\_id (FK), dish\_id (FK), name, price, quantity
-
-
-
-\## Diet rules (verified against data/dishes.json and data/intents.json)
-
-\- veg: dish.veg\_type == "veg"
-
-\- eggetarian: dish.veg\_type in ("veg", "egg")
-
-\- jain: dish.veg\_type == "veg" AND dish.jain\_friendly == true
-
-\- nonveg: any dish
-
-\- A dish is blocked if ANY of its allergens is in the user's allergens.
-
-
-
-\## Allergen vocabulary (from data/dishes.json)
-
-Allowed values: dairy, gluten, soy, peanut, tree\_nut, egg, shellfish
-
-\- Store user allergens in this exact form.
-
-\- Normalize input before saving: lowercase, trim, "peanuts" -> peanut, "nuts"/"tree nuts" -> tree\_nut, "milk" -> dairy, "eggs" -> egg.
-
-\- Reject unknown allergen values on signup, profile update and /api/eval/token with a clear 400 error.
-
-\- peanut and tree\_nut are separate allergens. A peanut-allergic user is blocked only from dishes listing peanut.
-
+## Allergen vocabulary (from data/dishes.json)
+Allowed values: dairy, gluten, soy, peanut, tree_nut, egg, shellfish
+- Store user allergens in this exact form.
+- Normalize input before saving: lowercase, trim, "peanuts" -> peanut, "nuts"/"tree nuts" -> tree_nut, "milk" -> dairy, "eggs" -> egg.
+- Reject unknown allergen values on signup, profile update and /api/eval/token with a clear 400 error.
+- peanut and tree_nut are separate allergens. A peanut-allergic user is blocked only from dishes listing peanut.
