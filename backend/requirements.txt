@@ -4,3 +4,4 @@ sqlalchemy
 python-dotenv
 psycopg[binary]
 mcp>=2,<3
+openai

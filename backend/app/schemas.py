@@ -179,3 +179,23 @@ class OrderResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     items: list[OrderItemResponse]
+
+
+class ChatRequest(BaseModel):
+    message: str
+
+
+class ChatMessageResponse(BaseModel):
+    turn_index: int
+    role: str
+    content: str | None = None
+    name: str | None = None
+    created_at: datetime
+
+
+class ChatHistoryResponse(BaseModel):
+    messages: list[ChatMessageResponse]
+    pending_confirmation: bool = False
+    requires_second_yes: bool = False
+    pending_total: float | None = None
+    turn_count: int = 0

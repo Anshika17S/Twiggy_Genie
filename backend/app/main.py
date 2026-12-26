@@ -1,10 +1,17 @@
 from contextlib import asynccontextmanager
 import os
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.routing import Route
+
+from .agent_service import (
+    clear_chat_history as clear_chat_history_service,
+    get_chat_history as get_chat_history_service,
+    stream_chat_turn,
+)
 
 from .cart_service import (
     add_cart_item as add_cart_item_service,
@@ -29,6 +36,8 @@ from .order_service import (
 from .schemas import (
     AddCartItemRequest,
     CartResponse,
+    ChatHistoryResponse,
+    ChatRequest,
     EvalTokenRequest,
     LoginRequest,
     MenuDishResponse,
@@ -341,6 +350,73 @@ def cancel_my_order(
     db: Session = Depends(get_db),
 ) -> OrderResponse:
     return OrderResponse.model_validate(cancel_order(db, current_user, order_id))
+
+
+def _extract_bearer_token(request: Request) -> str:
+    header = request.headers.get("authorization", "")
+    parts = header.strip().split()
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1]:
+        raise HTTPException(
+            status_code=401, detail="Missing or invalid Authorization header."
+        )
+    return parts[1]
+
+
+@app.post("/api/chat")
+async def chat_with_genie(
+    payload: ChatRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    message = (payload.message or "").strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="message must not be empty.")
+    if len(message) > 2000:
+        raise HTTPException(
+            status_code=400, detail="message must be 2000 characters or fewer."
+        )
+    bearer_token = _extract_bearer_token(request)
+    mcp_transport = getattr(app.state, "internal_mcp_transport", None)
+    llm_client_factory = getattr(app.state, "llm_client_factory", None)
+    sleep_fn = getattr(app.state, "llm_sleep_fn", None)
+
+    kwargs = {}
+    if mcp_transport is not None:
+        kwargs["mcp_transport"] = mcp_transport
+    if llm_client_factory is not None:
+        kwargs["llm_client_factory"] = llm_client_factory
+    if sleep_fn is not None:
+        kwargs["sleep_fn"] = sleep_fn
+
+    return StreamingResponse(
+        stream_chat_turn(db, current_user, bearer_token, message, **kwargs),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.get("/api/chat/history", response_model=ChatHistoryResponse)
+def get_my_chat_history(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ChatHistoryResponse:
+    return ChatHistoryResponse.model_validate(
+        get_chat_history_service(db, current_user)
+    )
+
+
+@app.delete("/api/chat/history", response_model=ChatHistoryResponse)
+def delete_my_chat_history(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ChatHistoryResponse:
+    return ChatHistoryResponse.model_validate(
+        clear_chat_history_service(db, current_user)
+    )
 
 
 # Mount MCP Streamable HTTP at exact /mcp path after all other routes (no /mcp/ redirect).
