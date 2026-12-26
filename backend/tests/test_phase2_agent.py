@@ -11,6 +11,11 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+
 # Hard 2-minute watchdog so the script can never hang.
 faulthandler.dump_traceback_later(120, exit=True)
 

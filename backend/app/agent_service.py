@@ -633,7 +633,7 @@ async def stream_chat_turn(
                 "requires_second_yes": bool(
                     pending_active
                     and session.pending_high_value
-                    and not session.high_value_confirmed_once
+                    and session.pending_confirmation_id is not None
                 ),
             },
         )
