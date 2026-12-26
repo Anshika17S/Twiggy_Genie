@@ -1,0 +1,368 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const authScreen = $("auth-screen");
+const appScreen = $("app-screen");
+const authForm = $("auth-form");
+const conversation = $("conversation");
+const cartItems = $("cart-items");
+const trace = $("tool-trace");
+let authMode = "login";
+let token = sessionStorage.getItem("twiggyToken") || "";
+let sending = false;
+
+function setStatus(element, message, isError = false) {
+  element.textContent = message || "";
+  element.classList.toggle("error", isError);
+}
+
+function setAuthMode(mode) {
+  authMode = mode;
+  const signup = mode === "signup";
+  $("name-field").hidden = !signup;
+  $("auth-name").required = signup;
+  $("auth-password").autocomplete = signup ? "new-password" : "current-password";
+  $("auth-submit").textContent = signup ? "Create account" : "Log in";
+  $("login-tab").classList.toggle("active", !signup);
+  $("signup-tab").classList.toggle("active", signup);
+  $("login-tab").setAttribute("aria-selected", String(!signup));
+  $("signup-tab").setAttribute("aria-selected", String(signup));
+  setStatus($("auth-status"), "");
+}
+
+async function request(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (options.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const response = await fetch(path, { ...options, headers });
+  if (!response.ok) {
+    let body = {};
+    try {
+      body = await response.json();
+    } catch {
+      body = {};
+    }
+    const detail = typeof body.detail === "string" ? body.detail : `Request failed (${response.status}).`;
+    throw new Error(detail);
+  }
+  if (response.status === 204) return null;
+  return response.json();
+}
+
+async function authenticate(event) {
+  event.preventDefault();
+  const submit = $("auth-submit");
+  setStatus($("auth-status"), "One moment…");
+  submit.disabled = true;
+  const payload = {
+    email: $("auth-email").value.trim(),
+    password: $("auth-password").value,
+  };
+  const path = authMode === "signup" ? "/api/auth/signup" : "/api/auth/login";
+  if (authMode === "signup") payload.name = $("auth-name").value.trim();
+  try {
+    const result = await request(path, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    token = result.token;
+    sessionStorage.setItem("twiggyToken", token);
+    await enterApp();
+  } catch (error) {
+    setStatus($("auth-status"), error.message, true);
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+async function enterApp() {
+  authScreen.hidden = true;
+  appScreen.hidden = false;
+  $("logout-button").hidden = false;
+  await Promise.all([loadProfile(), loadHistory(), refreshCart()]);
+}
+
+function leaveApp() {
+  token = "";
+  sessionStorage.removeItem("twiggyToken");
+  authScreen.hidden = false;
+  appScreen.hidden = true;
+  $("logout-button").hidden = true;
+  $("auth-password").value = "";
+  setStatus($("auth-status"), "You’re signed out.");
+}
+
+async function loadProfile() {
+  try {
+    const profile = await request("/api/me");
+    $("user-label").textContent = profile.name || profile.email || "";
+    $("profile-city").value = profile.city || "";
+    $("profile-address").value = profile.address_text || "";
+    $("profile-diet").value = profile.diet || "";
+    $("profile-allergens").value = (profile.allergens || []).join(", ");
+    $("profile-budget").value = profile.default_budget ?? "";
+  } catch (error) {
+    setStatus($("profile-status"), error.message, true);
+  }
+}
+
+async function saveProfile(event) {
+  event.preventDefault();
+  const valueOrNull = (value) => value.trim() || null;
+  const rawBudget = $("profile-budget").value.trim();
+  const payload = {
+    city: valueOrNull($("profile-city").value),
+    address_text: valueOrNull($("profile-address").value),
+    diet: valueOrNull($("profile-diet").value),
+    allergens: $("profile-allergens").value
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean),
+    default_budget: rawBudget ? Number(rawBudget) : null,
+  };
+  try {
+    await request("/api/me", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+    setStatus($("profile-status"), "Preferences saved.");
+  } catch (error) {
+    setStatus($("profile-status"), error.message, true);
+  }
+}
+
+function addMessage(role, content) {
+  const bubble = document.createElement("div");
+  bubble.className = `message ${role === "user" ? "user-message" : "genie-message"}`;
+  const paragraph = document.createElement("p");
+  paragraph.textContent = content || "";
+  bubble.append(paragraph);
+  conversation.append(bubble);
+  conversation.scrollTop = conversation.scrollHeight;
+  return paragraph;
+}
+
+async function loadHistory() {
+  try {
+    const history = await request("/api/chat/history");
+    conversation.replaceChildren();
+    for (const message of history.messages || []) {
+      addMessage(message.role, message.content);
+    }
+    if (!history.messages || history.messages.length === 0) {
+      addMessage("assistant", "Hi! Tell me what you’re in the mood for, and I’ll find something that fits.");
+    }
+  } catch (error) {
+    setStatus($("chat-status"), error.message, true);
+  }
+}
+
+function renderCart(cart) {
+  cartItems.replaceChildren();
+  const items = cart.items || [];
+  if (items.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty-cart";
+    empty.textContent = "Your cart is empty. Ask Genie to find something delicious.";
+    cartItems.append(empty);
+  } else {
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className = "cart-item";
+      const description = document.createElement("div");
+      const name = document.createElement("div");
+      name.className = "cart-item-name";
+      name.textContent = item.name;
+      const meta = document.createElement("p");
+      meta.className = "cart-item-meta";
+      meta.textContent = `${item.quantity} × ₹${Number(item.price).toFixed(2)}`;
+      const total = document.createElement("strong");
+      total.textContent = `₹${Number(item.line_total).toFixed(2)}`;
+      description.append(name, meta);
+      row.append(description, total);
+      cartItems.append(row);
+    }
+  }
+  $("cart-subtotal").textContent = `₹${Number(cart.subtotal || 0).toFixed(2)}`;
+  $("cart-eta").textContent = cart.eta_minutes ? `Estimated delivery: ${cart.eta_minutes} min` : "";
+  setStatus($("cart-status"), "");
+}
+
+async function refreshCart() {
+  try {
+    renderCart(await request("/api/cart"));
+  } catch (error) {
+    setStatus($("cart-status"), error.message, true);
+  }
+}
+
+function renderPreview(preview) {
+  const list = $("preview-items");
+  list.replaceChildren();
+  for (const item of preview.items || []) {
+    const row = document.createElement("div");
+    row.className = "preview-item";
+    const name = document.createElement("span");
+    name.textContent = `${item.quantity} × ${item.name}`;
+    const total = document.createElement("strong");
+    total.textContent = `₹${Number(item.line_total).toFixed(2)}`;
+    row.append(name, total);
+    list.append(row);
+  }
+  $("preview-total").textContent = `₹${Number(preview.total || 0).toFixed(2)}`;
+  $("preview-eta").textContent = `Estimated delivery: ${preview.eta_minutes} min`;
+  $("preview-warning").textContent = preview.budget_warning || "";
+  $("preview-note").textContent = "";
+  $("preview-card").hidden = false;
+}
+
+function addToolTrace(call) {
+  const entry = document.createElement("div");
+  entry.className = "trace-entry";
+  const name = document.createElement("strong");
+  name.textContent = call.name;
+  const args = document.createElement("pre");
+  args.textContent = JSON.stringify(call.arguments || {}, null, 2);
+  const summary = document.createElement("p");
+  summary.textContent = "Running…";
+  entry.append(name, args, summary);
+  trace.append(entry);
+  return summary;
+}
+
+function processEvent(eventName, data, assistantMessage, traceState) {
+  if (eventName === "text") {
+    assistantMessage.textContent += data.delta || "";
+  } else if (eventName === "tool_call") {
+    traceState.currentSummary = addToolTrace(data);
+  } else if (eventName === "tool_result") {
+    const summary = traceState.currentSummary;
+    if (summary) {
+      summary.textContent = data.ok
+        ? data.summary || "Complete."
+        : data.error || data.summary || "Tool failed.";
+      traceState.currentSummary = null;
+    }
+  } else if (eventName === "cart") {
+    renderCart(data);
+  } else if (eventName === "preview") {
+    renderPreview(data);
+  } else if (eventName === "done") {
+    if (!data.pending_confirmation) $("preview-card").hidden = true;
+    if (data.requires_second_yes) {
+      $("preview-note").textContent = "This is a high-value order. A second clear “yes” is required.";
+    }
+    setStatus($("chat-status"), "");
+  } else if (eventName === "error") {
+    assistantMessage.textContent += `${assistantMessage.textContent ? "\n" : ""}${data.message || "Something went wrong."}`;
+    setStatus($("chat-status"), data.message || "Something went wrong.", true);
+  }
+  conversation.scrollTop = conversation.scrollHeight;
+}
+
+function setSending(value) {
+  sending = value;
+  $("chat-submit").disabled = value;
+  $("chat-input").disabled = value;
+  $("preview-yes").disabled = value;
+  $("preview-no").disabled = value;
+}
+
+async function sendMessage(text) {
+  const message = text.trim();
+  if (!message || sending) return;
+  addMessage("user", message);
+  const assistantMessage = addMessage("assistant", "");
+  setSending(true);
+  setStatus($("chat-status"), "Genie is thinking…");
+  const traceState = { currentSummary: null };
+
+  function dispatch(eventName, data) {
+    processEvent(eventName, data, assistantMessage, traceState);
+  }
+
+  try {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify({ message }),
+    });
+    if (!response.ok) {
+      let body = {};
+      try {
+        body = await response.json();
+      } catch {
+        body = {};
+      }
+      throw new Error(typeof body.detail === "string" ? body.detail : `Chat failed (${response.status}).`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const consumeBlock = (block) => {
+      let eventName = "message";
+      const dataLines = [];
+      for (const line of block.split(/\r?\n/)) {
+        if (line.startsWith("event:")) eventName = line.slice(6).trim();
+        if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+      }
+      if (dataLines.length) dispatch(eventName, JSON.parse(dataLines.join("\n")));
+    };
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() || "";
+      for (const block of blocks) consumeBlock(block);
+      if (done) break;
+    }
+    if (buffer.trim()) consumeBlock(buffer);
+    if (!assistantMessage.textContent && !traceState.currentSummary) {
+      assistantMessage.textContent = "Genie finished this turn.";
+    }
+    if (!$("preview-card").hidden) await refreshCart();
+  } catch (error) {
+    assistantMessage.textContent = error.message;
+    setStatus($("chat-status"), error.message, true);
+  } finally {
+    setSending(false);
+    $("chat-input").focus();
+  }
+}
+
+async function sendChatForm(event) {
+  event.preventDefault();
+  const input = $("chat-input");
+  const message = input.value;
+  input.value = "";
+  await sendMessage(message);
+}
+
+async function respondToPreview(answer) {
+  await sendMessage(answer);
+  if (answer === "no") $("preview-card").hidden = true;
+}
+
+$("login-tab").addEventListener("click", () => setAuthMode("login"));
+$("signup-tab").addEventListener("click", () => setAuthMode("signup"));
+authForm.addEventListener("submit", authenticate);
+$("logout-button").addEventListener("click", leaveApp);
+$("profile-form").addEventListener("submit", saveProfile);
+$("chat-form").addEventListener("submit", sendChatForm);
+$("refresh-cart").addEventListener("click", refreshCart);
+$("preview-yes").addEventListener("click", () => respondToPreview("yes"));
+$("preview-no").addEventListener("click", () => respondToPreview("no"));
+
+if (token) {
+  enterApp().catch((error) => {
+    setStatus($("auth-status"), error.message, true);
+    leaveApp();
+  });
+}
