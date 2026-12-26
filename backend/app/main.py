@@ -447,6 +447,7 @@ async def chat_with_genie(
     mcp_transport = getattr(app.state, "internal_mcp_transport", None)
     llm_client_factory = getattr(app.state, "llm_client_factory", None)
     sleep_fn = getattr(app.state, "llm_sleep_fn", None)
+    retry_observer = getattr(app.state, "llm_retry_observer", None)
 
     kwargs = {}
     if mcp_transport is not None:
@@ -455,6 +456,8 @@ async def chat_with_genie(
         kwargs["llm_client_factory"] = llm_client_factory
     if sleep_fn is not None:
         kwargs["sleep_fn"] = sleep_fn
+    if retry_observer is not None:
+        kwargs["retry_observer"] = retry_observer
 
     return StreamingResponse(
         stream_chat_turn(db, current_user, bearer_token, message, **kwargs),

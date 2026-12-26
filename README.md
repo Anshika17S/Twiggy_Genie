@@ -2,6 +2,9 @@
 ## Live URL: https://twiggy-genie-mzum.onrender.com
 ## AI usage log
 
+- **Phase 5 follow-up, Copilot SDK: eval rate-limit timeouts.** Extended the eval request deadline to cover configured Genie retries, logged and saved Retry-After values, and stopped the run for cooldowns of at least one hour. Verified with fake-provider rate-limit tests; no real LLM calls were made.
+- **Phase 5 follow-up, Copilot SDK: Jain eval diagnosis.** Corrected empty-cart diet scoring while preserving failures for actual disallowed dishes, added no-match/no-selection evidence, and recalculated saved-result costs offline. Verified with the fake LLM; no real LLM calls were made.
+- **Phase 5, Copilot SDK: resumable intent evals.** Added `evals/run_evals.py` with code-based expectation checks, temporary seeded SQLite, rate-limit handling, resumable JSONL results, and cost/token/latency reporting. Validated end-to-end with a fake LLM; the real-provider run remains for the user.
 - **Step 1, Antigravity: foundation.** Asked for the data models, seed script, signup/login, profile and `POST /api/eval/token`. I corrected the plan to add Neon URL prefix handling, 30-day token expiry and a seed count printout. Tested every endpoint in `/docs`: validation errors, allergen normalization (`peanuts` becomes `peanut`) and per-user isolation.
 - **Step 2A, Antigravity: search, menu, cart.** Asked for restaurant search, menus and cart endpoints with all diet and allergen rules in one shared `safety.py`. I changed the ETA fallback to use a city centroid when the user has no coordinates, and added dish-level spice and price filters. Tested the cart guards (blocked dish 400, closed restaurant 409, other restaurant 409) and the re-check after a diet change.
 - **Design and debugging, Claude chat.** Used for the schema, the diet and allergen rules (checked against `data/dishes.json` and `data/intents.json`) and for reviewing each Antigravity plan before approving it.

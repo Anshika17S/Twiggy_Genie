@@ -98,6 +98,12 @@ _MAX_RETRY_WAIT_SECONDS = 20.0
 _SERVER_CHUNK_SIZE = 32
 
 
+class RetryAfterTooLong(Exception):
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+        super().__init__(f"Retry-After is {seconds:g} seconds.")
+
+
 def is_clear_yes(message: str) -> bool:
     """Return True only for an unambiguous full-message confirmation."""
     raw = (message or "").strip()
@@ -554,6 +560,7 @@ async def _call_llm_streaming(
     max_retries: int,
     sleep_fn: Callable[[float], Awaitable[None]],
     timeout_seconds: float,
+    retry_observer: Callable[[Exception, float, float | None, bool], None] | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Call OpenAI-compatible chat completions with streaming + rate-limit retries.
 
@@ -706,18 +713,36 @@ async def _call_llm_streaming(
                 continue
             raise
         except (RateLimitError, APITimeoutError, APIConnectionError, asyncio.TimeoutError) as exc:
-            if attempt >= max_retries:
+            retry_after = _parse_retry_after(exc)
+            will_retry = attempt < max_retries
+            wait = (
+                retry_after
+                if retry_after is not None
+                else min(_MAX_RETRY_WAIT_SECONDS, 2.0 * (2**attempt))
+                if will_retry
+                else 0.0
+            )
+            if retry_observer is not None:
+                retry_observer(exc, wait or 0.0, retry_after, will_retry)
+            if not will_retry:
                 raise
-            wait = _parse_retry_after(exc)
-            if wait is None:
-                wait = min(_MAX_RETRY_WAIT_SECONDS, 2.0 * (2**attempt))
             attempt += 1
             await sleep_fn(wait)
         except APIStatusError as exc:
-            if exc.status_code in _RETRYABLE_STATUS_CODES and attempt < max_retries:
-                wait = _parse_retry_after(exc)
-                if wait is None:
-                    wait = min(_MAX_RETRY_WAIT_SECONDS, 2.0 * (2**attempt))
+            retry_after = _parse_retry_after(exc)
+            will_retry = (
+                exc.status_code in _RETRYABLE_STATUS_CODES and attempt < max_retries
+            )
+            wait = (
+                retry_after
+                if retry_after is not None
+                else min(_MAX_RETRY_WAIT_SECONDS, 2.0 * (2**attempt))
+                if will_retry
+                else 0.0
+            )
+            if retry_observer is not None:
+                retry_observer(exc, wait or 0.0, retry_after, will_retry)
+            if will_retry:
                 attempt += 1
                 await sleep_fn(wait)
                 continue
@@ -725,6 +750,11 @@ async def _call_llm_streaming(
 
 
 def _friendly_llm_error(exc: Exception) -> str:
+    if isinstance(exc, RetryAfterTooLong):
+        return (
+            f"AI provider rate limit has Retry-After {exc.seconds:g} seconds, "
+            "over the evaluation stop threshold; stopping this evaluation run."
+        )
     if isinstance(exc, RateLimitError) or (
         isinstance(exc, APIStatusError) and exc.status_code == 429
     ):
@@ -752,6 +782,7 @@ async def stream_chat_turn(
     mcp_transport: httpx2.AsyncBaseTransport | None = None,
     llm_client_factory: Callable[[dict[str, Any]], Any] | None = None,
     sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    retry_observer: Callable[[Exception, float, float | None, bool], None] | None = None,
 ) -> AsyncGenerator[str, None]:
     """Run one user chat turn and yield Server-Sent Events."""
     started = time.perf_counter()
@@ -1029,6 +1060,7 @@ async def stream_chat_turn(
                 max_retries=cfg["max_retries"],
                 sleep_fn=sleep_fn,
                 timeout_seconds=cfg["timeout_seconds"],
+                retry_observer=retry_observer,
             ):
                 if ev["type"] == "text_delta":
                     yield format_sse("text", {"delta": ev["delta"]})
