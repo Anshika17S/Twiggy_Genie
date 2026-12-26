@@ -39,7 +39,7 @@ import httpx2
 from openai import RateLimitError
 from sqlalchemy import insert
 
-from app import config, database
+from app import agent_service, config, database
 from app.agent_service import is_clear_yes
 from app.main import app
 from app.models import ChatMessage, Dish, Order, Restaurant
@@ -411,6 +411,58 @@ async def run_all() -> None:
                     "place_order_hidden_from_llm_tools",
                     "place_order" not in llm_tool_names and len(llm_tool_names) == 7,
                     f"exposed_tools={sorted(llm_tool_names)}",
+                )
+
+                # Search normalization, one-time query relaxation, and duplicate suppression.
+                tok_search = await create_user_token(client, budget=1000)
+                llm_search = ScriptedLLM(
+                    [
+                        [make_chunk(tool_calls=[make_tc_delta(0, "s1", "search_restaurants", {"q": "unlikely-no-dish-match", "veg_only": True, "max_price": 300})])],
+                        [make_chunk(tool_calls=[make_tc_delta(0, "s2", "search_restaurants", {"q": "unlikely-no-dish-match", "veg_only": True, "max_price": 300})])],
+                        [make_chunk(tool_calls=[make_tc_delta(0, "s3", "search_restaurants", {"q": "spicy", "veg_only": True, "max_price": 300})])],
+                        [make_chunk(tool_calls=[make_tc_delta(0, "s4", "search_restaurants", {"q": "spicy", "veg_only": True, "max_price": 300})])],
+                        [make_chunk(content="Search complete.")],
+                    ]
+                )
+                search_calls = []
+                original_call_tool = agent_service.InternalMCPClient.call_tool
+
+                async def record_search_call(self, name, arguments=None):
+                    if name == "search_restaurants":
+                        search_calls.append(dict(arguments or {}))
+                    return await original_call_tool(self, name, arguments)
+
+                app.state.llm_client_factory = lambda _cfg: llm_search
+                agent_service.InternalMCPClient.call_tool = record_search_call
+                try:
+                    _, ev_search = await send_chat(
+                        client, tok_search, "spicy veg under 300"
+                    )
+                finally:
+                    agent_service.InternalMCPClient.call_tool = original_call_tool
+                search_tool_events = events_of(ev_search, "tool_call")
+                search_schema = next(
+                    tool["function"]["parameters"]
+                    for tool in llm_search.calls[0]["tools"]
+                    if tool["function"]["name"] == "search_restaurants"
+                )
+                record(
+                    "spicy_search_normalized_and_deduplicated",
+                    len(search_calls) == 2
+                    and search_calls[0].get("q") == "unlikely-no-dish-match"
+                    and search_calls[1].get("q") is None
+                    and all(
+                        event["arguments"].get("min_spice") == 3
+                        for event in search_tool_events
+                    )
+                    and all(
+                        "q" not in event["arguments"]
+                        for event in search_tool_events[2:]
+                    )
+                    and "restaurant and dish names" in search_schema["properties"]["q"]["description"]
+                    and "spicy" in search_schema["properties"]["min_spice"]["description"].lower()
+                    and len(search_tool_events) == 4,
+                    f"mcp_search_calls={search_calls}, errors={events_of(ev_search, 'error')}, llm_calls={len(llm_search.calls)}",
                 )
 
                 # 5. Decision #5: "haan" and "haan ji" directly trigger place_order

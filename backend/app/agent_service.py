@@ -322,6 +322,35 @@ def _sanitize_tool_args_for_sse(arguments: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _normalize_restaurant_search_args(
+    arguments: dict[str, Any], user_message: str
+) -> dict[str, Any]:
+    normalized = dict(arguments)
+    if re.search(r"\bspicy\b", user_message, re.IGNORECASE):
+        try:
+            existing_min_spice = int(normalized.get("min_spice") or 0)
+        except (TypeError, ValueError):
+            existing_min_spice = 0
+        normalized["min_spice"] = max(3, existing_min_spice)
+
+    query = normalized.get("q")
+    if isinstance(query, str):
+        query = re.sub(r"\bspicy\b", " ", query, flags=re.IGNORECASE)
+        query = " ".join(query.split()).strip(" ,.-")
+        if query:
+            normalized["q"] = query
+        else:
+            normalized.pop("q", None)
+    elif query is None:
+        normalized.pop("q", None)
+
+    return normalized
+
+
+def _search_cache_key(arguments: dict[str, Any]) -> str:
+    return json.dumps(arguments, sort_keys=True, ensure_ascii=False, default=str)
+
+
 def _sanitize_tool_result_for_llm(
     tool_name: str, data: dict[str, Any]
 ) -> dict[str, Any]:
@@ -961,6 +990,7 @@ async def stream_chat_turn(
     preview_budget_warning: str | None = None
     tool_calls_this_turn = 0
     final_assistant_text = ""
+    search_results_cache: dict[str, tuple[bool, dict[str, Any] | None, str | None]] = {}
 
     try:
         while True:
@@ -1038,6 +1068,10 @@ async def stream_chat_turn(
                         parsed_args = {}
                 except json.JSONDecodeError:
                     parsed_args = {}
+                if fn_name == "search_restaurants":
+                    parsed_args = _normalize_restaurant_search_args(
+                        parsed_args, clean_message
+                    )
 
                 if tool_calls_this_turn >= MAX_TOOL_CALLS_PER_TURN:
                     hit_limit = True
@@ -1066,7 +1100,37 @@ async def stream_chat_turn(
                         },
                     )
                     try:
-                        ok, data, err = await mcp_client.call_tool(fn_name, parsed_args)
+                        if fn_name == "search_restaurants":
+                            search_key = _search_cache_key(parsed_args)
+                            cached = search_results_cache.get(search_key)
+                            if cached is not None:
+                                ok, data, err = cached
+                            else:
+                                ok, data, err = await mcp_client.call_tool(
+                                    fn_name, parsed_args
+                                )
+                                if (
+                                    ok
+                                    and data is not None
+                                    and not (data.get("restaurants") or [])
+                                    and parsed_args.get("q")
+                                ):
+                                    relaxed_args = _normalize_restaurant_search_args(
+                                        {**parsed_args, "q": None}, clean_message
+                                    )
+                                    relaxed_key = _search_cache_key(relaxed_args)
+                                    relaxed = search_results_cache.get(relaxed_key)
+                                    if relaxed is None:
+                                        relaxed = await mcp_client.call_tool(
+                                            fn_name, relaxed_args
+                                        )
+                                        search_results_cache[relaxed_key] = relaxed
+                                    ok, data, err = relaxed
+                                search_results_cache[search_key] = (ok, data, err)
+                        else:
+                            ok, data, err = await mcp_client.call_tool(
+                                fn_name, parsed_args
+                            )
                     except MCPClientError as exc:
                         ok, data, err = False, None, str(exc)
 
