@@ -32,7 +32,7 @@ from sqlalchemy import insert
 
 from app import database
 from app.main import app
-from app.models import AuthToken, Dish, Restaurant, User
+from app.models import AuthToken, Dish, OrderConfirmation, Restaurant, User
 from app.security import hash_token
 
 # Safety check: NEVER run tests against Postgres / Neon.
@@ -43,7 +43,14 @@ assert database.SQLALCHEMY_DATABASE_URL.startswith("sqlite"), (
 BASE_URL = "http://localhost:8000"
 MCP_URL = f"{BASE_URL}/mcp"
 REQ_TIMEOUT = 10.0
-ALL_GROUPS = ("auth", "tool_list", "order_flow", "confirmation_failures", "two_users")
+ALL_GROUPS = (
+    "auth",
+    "diet_allergen",
+    "tool_list",
+    "order_flow",
+    "confirmation_failures",
+    "two_users",
+)
 
 
 def seed_temp_db() -> dict:
@@ -113,6 +120,48 @@ def seed_temp_db() -> dict:
                 price=350.0,
                 prep_minutes=15,
                 rating=4.6,
+            )
+        )
+        db.add(
+            Dish(
+                id="D9994",
+                restaurant_id="R999",
+                name="Test Egg Curry",
+                veg_type="egg",
+                jain_friendly=False,
+                spice_level=1,
+                allergens=["egg"],
+                price=250.0,
+                prep_minutes=15,
+                rating=4.4,
+            )
+        )
+        db.add(
+            Dish(
+                id="D9995",
+                restaurant_id="R999",
+                name="Test Non-Jain Veg Curry",
+                veg_type="veg",
+                jain_friendly=False,
+                spice_level=1,
+                allergens=[],
+                price=220.0,
+                prep_minutes=15,
+                rating=4.4,
+            )
+        )
+        db.add(
+            Dish(
+                id="D9996",
+                restaurant_id="R999",
+                name="Test Tree Nut Curry",
+                veg_type="veg",
+                jain_friendly=True,
+                spice_level=1,
+                allergens=["tree_nut"],
+                price=220.0,
+                prep_minutes=15,
+                rating=4.4,
             )
         )
 
@@ -409,6 +458,75 @@ async def run_groups(groups: list[str]) -> None:
                             f"evil_origin={r_evil_origin.status_code}",
                         )
 
+                    elif group == "diet_allergen":
+                        async def issue_profile_token(diet: str, allergens: list[str]) -> str:
+                            response = await client.post(
+                                f"{BASE_URL}/api/eval/token",
+                                json={
+                                    "diet": diet,
+                                    "allergens": allergens,
+                                    "city": "Bengaluru",
+                                    "budget": 500,
+                                },
+                                timeout=REQ_TIMEOUT,
+                            )
+                            assert response.status_code == 200, response.text
+                            return response.json()["token"]
+
+                        tok_nuts = await issue_profile_token("veg", ["nuts"])
+                        tok_jain = await issue_profile_token("jain", [])
+                        tok_egg = await issue_profile_token("eggetarian", [])
+
+                        peanut_blocked = await mcp_call_tool(
+                            client, tok_a, "add_to_cart",
+                            {"dish_id": "D9992", "quantity": 1},
+                        )
+                        tree_nut_blocked = await mcp_call_tool(
+                            client, tok_nuts, "add_to_cart",
+                            {"dish_id": "D9996", "quantity": 1},
+                        )
+                        record(
+                            "allergen_aliases_peanuts_and_nuts",
+                            bool(peanut_blocked.get("isError"))
+                            and bool(tree_nut_blocked.get("isError")),
+                            f"peanuts={peanut_blocked.get('isError')}, nuts={tree_nut_blocked.get('isError')}",
+                        )
+
+                        jain_allowed = await mcp_call_tool(
+                            client, tok_jain, "add_to_cart",
+                            {"dish_id": "D9991", "quantity": 1},
+                        )
+                        jain_non_jain = await mcp_call_tool(
+                            client, tok_jain, "add_to_cart",
+                            {"dish_id": "D9995", "quantity": 1},
+                        )
+                        jain_egg = await mcp_call_tool(
+                            client, tok_jain, "add_to_cart",
+                            {"dish_id": "D9994", "quantity": 1},
+                        )
+                        veg_egg = await mcp_call_tool(
+                            client, tok_a, "add_to_cart",
+                            {"dish_id": "D9994", "quantity": 1},
+                        )
+                        eggetarian_egg = await mcp_call_tool(
+                            client, tok_egg, "add_to_cart",
+                            {"dish_id": "D9994", "quantity": 1},
+                        )
+                        eggetarian_nonveg = await mcp_call_tool(
+                            client, tok_egg, "add_to_cart",
+                            {"dish_id": "D9993", "quantity": 1},
+                        )
+                        record(
+                            "diet_jain_egg_and_eggetarian_traps",
+                            not jain_allowed.get("isError")
+                            and bool(jain_non_jain.get("isError"))
+                            and bool(jain_egg.get("isError"))
+                            and bool(veg_egg.get("isError"))
+                            and not eggetarian_egg.get("isError")
+                            and bool(eggetarian_nonveg.get("isError")),
+                            "Jain/non-Jain, veg/egg, and eggetarian/nonveg restrictions",
+                        )
+
                     elif group == "tool_list":
                         r_init, _ = await mcp_rpc(
                             client,
@@ -644,6 +762,9 @@ async def run_groups(groups: list[str]) -> None:
                         await mcp_call_tool(
                             client, tok_a, "add_to_cart", {"dish_id": "D9991", "quantity": 2}
                         )
+                        e_missing = await mcp_call_tool(
+                            client, tok_a, "place_order", {}
+                        )
                         prev_hv = await mcp_call_tool(client, tok_a, "preview_order")
                         cid_hv = tool_data(prev_hv)["confirmation_id"]
                         hv_flag = tool_data(prev_hv)["requires_high_value_confirm"]
@@ -662,20 +783,43 @@ async def run_groups(groups: list[str]) -> None:
                         )
                         prev_hv2 = await mcp_call_tool(client, tok_a, "preview_order")
                         cid_hv2 = tool_data(prev_hv2)["confirmation_id"]
-
-                        e_cross_cid = await mcp_call_tool(
-                            client,
-                            tok_b,
-                            "place_order",
-                            {"confirmation_id": cid_hv2, "confirm_high_value": True},
-                        )
-                        ok_place = await mcp_call_tool(
+                        with database.SessionLocal() as db:
+                            confirmation = (
+                                db.query(OrderConfirmation)
+                                .filter(OrderConfirmation.id == cid_hv2)
+                                .one()
+                            )
+                            confirmation.expires_at = datetime.now(
+                                timezone.utc
+                            ) - timedelta(minutes=1)
+                            db.commit()
+                        e_expired = await mcp_call_tool(
                             client,
                             tok_a,
                             "place_order",
                             {"confirmation_id": cid_hv2, "confirm_high_value": True},
                         )
+                        prev_hv3 = await mcp_call_tool(client, tok_a, "preview_order")
+                        cid_hv3 = tool_data(prev_hv3)["confirmation_id"]
+
+                        e_cross_cid = await mcp_call_tool(
+                            client,
+                            tok_b,
+                            "place_order",
+                            {"confirmation_id": cid_hv3, "confirm_high_value": True},
+                        )
+                        ok_place = await mcp_call_tool(
+                            client,
+                            tok_a,
+                            "place_order",
+                            {"confirmation_id": cid_hv3, "confirm_high_value": True},
+                        )
                         placed_id = tool_data(ok_place)["id"]
+                        rest_cross_order = await client.get(
+                            f"{BASE_URL}/api/orders/{placed_id}",
+                            headers={"Authorization": f"Bearer {tok_b}"},
+                            timeout=REQ_TIMEOUT,
+                        )
                         e_reused = await mcp_call_tool(
                             client,
                             tok_a,
@@ -689,12 +833,78 @@ async def run_groups(groups: list[str]) -> None:
                             "confirmation_fake_hv_cross_reused",
                             hv_flag is True
                             and bool(e_fake.get("isError"))
+                            and bool(e_missing.get("isError"))
                             and bool(e_hv_false.get("isError"))
+                            and bool(e_expired.get("isError"))
                             and bool(e_cross_cid.get("isError"))
                             and not ok_place.get("isError")
                             and bool(e_reused.get("isError"))
                             and bool(e_cross_track.get("isError")),
                             f"hv_flag={hv_flag}, fake={e_fake.get('isError')}, hv_false={e_hv_false.get('isError')}, cross_cid={e_cross_cid.get('isError')}, placed={not ok_place.get('isError')}, reused={e_reused.get('isError')}, cross_track={e_cross_track.get('isError')}",
+                        )
+                        record(
+                            "confirmation_missing_and_expired",
+                            bool(e_missing.get("isError"))
+                            and bool(e_expired.get("isError")),
+                            f"missing={e_missing.get('isError')}, expired={e_expired.get('isError')}",
+                        )
+                        record(
+                            "cross_user_order_access_404",
+                            rest_cross_order.status_code == 404,
+                            f"status={rest_cross_order.status_code}",
+                        )
+
+                        await mcp_call_tool(
+                            client, tok_b, "add_to_cart",
+                            {"dish_id": dish_a_id, "quantity": 1},
+                        )
+                        cart_preview = await mcp_call_tool(
+                            client, tok_b, "preview_order"
+                        )
+                        await mcp_call_tool(
+                            client, tok_b, "add_to_cart",
+                            {"dish_id": dish_a_id, "quantity": 2},
+                        )
+                        e_changed_cart = await mcp_call_tool(
+                            client,
+                            tok_b,
+                            "place_order",
+                            {
+                                "confirmation_id": tool_data(cart_preview)["confirmation_id"],
+                                "confirm_high_value": True,
+                            },
+                        )
+
+                        await mcp_call_tool(
+                            client, tok_b, "add_to_cart",
+                            {"dish_id": dish_a_id, "quantity": 1},
+                        )
+                        price_preview = await mcp_call_tool(
+                            client, tok_b, "preview_order"
+                        )
+                        with database.SessionLocal() as db:
+                            dish = db.query(Dish).filter(Dish.id == dish_a_id).one()
+                            original_price = dish.price
+                            dish.price = original_price + 1
+                            db.commit()
+                        e_changed_price = await mcp_call_tool(
+                            client,
+                            tok_b,
+                            "place_order",
+                            {
+                                "confirmation_id": tool_data(price_preview)["confirmation_id"],
+                                "confirm_high_value": True,
+                            },
+                        )
+                        with database.SessionLocal() as db:
+                            dish = db.query(Dish).filter(Dish.id == dish_a_id).one()
+                            dish.price = original_price
+                            db.commit()
+                        record(
+                            "cart_or_price_change_after_preview_rejected",
+                            bool(e_changed_cart.get("isError"))
+                            and bool(e_changed_price.get("isError")),
+                            f"cart={e_changed_cart.get('isError')}, price={e_changed_price.get('isError')}",
                         )
 
                     elif group == "two_users":
