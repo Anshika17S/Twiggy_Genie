@@ -84,7 +84,7 @@ async function enterApp() {
   authScreen.hidden = true;
   appScreen.hidden = false;
   $("logout-button").hidden = false;
-  await Promise.all([loadProfile(), loadHistory(), refreshCart()]);
+  await Promise.all([loadProfile(), loadHistory(), refreshCart(), restoreLatestOrder()]);
 }
 
 function leaveApp() {
@@ -205,6 +205,20 @@ async function refreshCart() {
   }
 }
 
+async function restoreLatestOrder() {
+  try {
+    const orders = await request("/api/orders");
+    const latest = orders[0];
+    if (!latest) return;
+    setOrderStatus(latest.id, `Status: ${latest.status}`);
+    if (!["DELIVERED", "CANCELLED"].includes(latest.status)) {
+      void trackOrder(latest.id, latest.status);
+    }
+  } catch (error) {
+    setStatus($("chat-status"), error.message, true);
+  }
+}
+
 function renderPreview(preview) {
   const list = $("preview-items");
   list.replaceChildren();
@@ -279,11 +293,14 @@ async function consumeEventStream(response, onEvent) {
   if (buffer.trim()) consumeBlock(buffer);
 }
 
-async function trackOrder(orderId) {
+async function trackOrder(orderId, initialStatus = null) {
   if (!Number.isSafeInteger(orderId) || orderId <= 0 || orderStreams.has(orderId)) return;
   const controller = new AbortController();
   orderStreams.set(orderId, controller);
-  setOrderStatus(orderId, "Connecting to live tracking…");
+  setOrderStatus(
+    orderId,
+    initialStatus ? `Status: ${initialStatus}` : "Connecting to live tracking…",
+  );
   try {
     const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/events`, {
       headers: {

@@ -43,7 +43,7 @@ class FakeLLM:
         return chunks()
 
 
-async def test_order_tracking_sse(client, owner_token: str) -> None:
+async def test_latest_order_restore_and_tracking(client, owner_token: str) -> None:
     other_signup = await client.post(
         "/api/auth/signup",
         json={
@@ -73,6 +73,18 @@ async def test_order_tracking_sse(client, owner_token: str) -> None:
             )
         )
         db.flush()
+        previous_order = Order(
+            user_id=owner.id,
+            restaurant_id="R_PHASE3_TRACK",
+            status="DELIVERED",
+            total=80,
+            eta_minutes=5,
+            created_at=utcnow(),
+            updated_at=utcnow(),
+        )
+        db.add(previous_order)
+        db.flush()
+        previous_order_id = previous_order.id
         order = Order(
             user_id=owner.id,
             restaurant_id="R_PHASE3_TRACK",
@@ -92,6 +104,16 @@ async def test_order_tracking_sse(client, owner_token: str) -> None:
     main.ORDER_TRACKING_POLL_SECONDS = 0.02
     order_service.get_sim_speed = lambda: 1.0
 
+    owner_headers = {"Authorization": f"Bearer {owner_token}"}
+    owner_orders = await client.get("/api/orders", headers=owner_headers)
+    other_orders = await client.get("/api/orders", headers=other_headers)
+    assert owner_orders.status_code == 200
+    assert [item["id"] for item in owner_orders.json()] == [
+        order_id,
+        previous_order_id,
+    ]
+    assert other_orders.status_code == 200 and other_orders.json() == []
+
     async def cancel_order_during_stream() -> None:
         await asyncio.sleep(0.05)
         with database.SessionLocal() as db:
@@ -105,7 +127,7 @@ async def test_order_tracking_sse(client, owner_token: str) -> None:
         response = await asyncio.wait_for(
             client.get(
                 f"/api/orders/{order_id}/events",
-                headers={"Authorization": f"Bearer {owner_token}"},
+                headers=owner_headers,
             ),
             timeout=5,
         )
@@ -158,6 +180,8 @@ async def run_smoke_test() -> None:
                 assert css.status_code == 200 and "max-width: 720px" in css.text
                 assert js.status_code == 200 and "textContent" in js.text
                 assert "innerHTML" not in js.text
+                assert 'request("/api/orders")' in js.text
+                assert '["DELIVERED", "CANCELLED"].includes(latest.status)' in js.text
 
                 signup = await client.post(
                     "/api/auth/signup",
@@ -216,7 +240,7 @@ async def run_smoke_test() -> None:
                 assert "such as ** or *" in system_prompt
 
                 await asyncio.wait_for(
-                    test_order_tracking_sse(client, token),
+                    test_latest_order_restore_and_tracking(client, token),
                     timeout=10,
                 )
 
@@ -225,7 +249,7 @@ async def run_smoke_test() -> None:
                 print("[PASS] signup, login, profile, and cart APIs")
                 print("[PASS] streamed chat API and final /mcp mount")
                 print("[PASS] plain-text prompt and default-open tool activity")
-                print("[PASS] authenticated order tracking SSE (owner-only, terminal status)")
+                print("[PASS] latest-order restore and authenticated SSE tracking")
     finally:
         app.state.internal_mcp_transport = None
         app.state.llm_client_factory = None
