@@ -15,6 +15,6 @@ If files conflict: BRIEF.md > RULES.md > SCHEMA.md > docs/plan. Tell the user ab
 - Do not rebuild anything listed in DONE.md. Reuse it.
 - After the phase: run the tests, report pass/fail honestly, explain each changed file in simple English, add one AI-usage-log line to README.md, give the git commands.
 - Never say something works unless you ran it. If blocked, say so.
-- Never open, print or commit `backend/.env`, `BRIEF.md` or any secret. Never rewrite or backdate git history.
+- Never open, print or commit `backend/.env` or any secret. You may read `BRIEF.md` locally, but never print or commit its contents. Never rewrite or backdate git history.
 - Follow `docs/plan/GUARDRAILS.md` in every phase.
 - The user does all dashboard clicks and enters all keys herself.

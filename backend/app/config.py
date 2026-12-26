@@ -10,6 +10,35 @@ load_dotenv(dotenv_path=ENV_PATH)
 TOKEN_TTL_DAYS = 30
 ORDER_CONFIRMATION_TTL_MINUTES = 10
 HIGH_VALUE_ORDER_THRESHOLD = 2000.0
+DEFAULT_MCP_ALLOWED_HOSTS = (
+    "localhost",
+    "localhost:*",
+    "twiggy-genie-mzum.onrender.com",
+    "twiggy-genie-mzum.onrender.com:*",
+)
+DEFAULT_MCP_ALLOWED_ORIGINS = (
+    "http://localhost",
+    "http://localhost:*",
+    "https://localhost",
+    "https://localhost:*",
+    "https://twiggy-genie-mzum.onrender.com",
+)
+
+
+def _split_csv_env(name: str, defaults: tuple[str, ...]) -> list[str]:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return list(defaults)
+    items = [item.strip() for item in raw.split(",") if item.strip()]
+    return items or list(defaults)
+
+
+def get_mcp_allowed_hosts() -> list[str]:
+    return _split_csv_env("MCP_ALLOWED_HOSTS", DEFAULT_MCP_ALLOWED_HOSTS)
+
+
+def get_mcp_allowed_origins() -> list[str]:
+    return _split_csv_env("MCP_ALLOWED_ORIGINS", DEFAULT_MCP_ALLOWED_ORIGINS)
 
 
 def get_database_url() -> str:

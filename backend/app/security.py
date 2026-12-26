@@ -83,20 +83,13 @@ def _as_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
-    db: Session = Depends(get_db),
-) -> User:
-    if (
-        credentials is None
-        or credentials.scheme.lower() != "bearer"
-        or not credentials.credentials
-    ):
+def authenticate_token_value(db: Session, raw_token: str | None) -> User:
+    if not raw_token:
         raise HTTPException(
             status_code=401, detail="Missing or invalid Authorization header."
         )
 
-    token_hash = hash_token(credentials.credentials)
+    token_hash = hash_token(raw_token)
     auth_token = (
         db.query(AuthToken).filter(AuthToken.token_hash == token_hash).first()
     )
@@ -111,3 +104,31 @@ def get_current_user(
         raise HTTPException(status_code=401, detail="User not found.")
 
     return user
+
+
+def authenticate_bearer_header(db: Session, auth_header: str | None) -> User:
+    if not auth_header:
+        raise HTTPException(
+            status_code=401, detail="Missing or invalid Authorization header."
+        )
+    parts = auth_header.strip().split()
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1]:
+        raise HTTPException(
+            status_code=401, detail="Missing or invalid Authorization header."
+        )
+    return authenticate_token_value(db, parts[1])
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    if (
+        credentials is None
+        or credentials.scheme.lower() != "bearer"
+        or not credentials.credentials
+    ):
+        raise HTTPException(
+            status_code=401, detail="Missing or invalid Authorization header."
+        )
+    return authenticate_token_value(db, credentials.credentials)

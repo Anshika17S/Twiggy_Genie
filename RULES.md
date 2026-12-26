@@ -11,7 +11,7 @@ Twiggy Genie: a commerce API, an MCP server and a web agent (Genie). Read BRIEF.
 ## Exact names (do not rename)
 - Endpoint: POST /api/eval/token, body {diet, allergens, city, budget}, returns {"token": "..."}
 - MCP tools: search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order
-- Order lifecycle: PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY, DELIVERED
+- Order lifecycle: PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY, DELIVERED (plus CANCELLED, an extra status set only by `cancel_order`)
 
 ## Hard rules
 - Guardrails live in code, not in prompts: allergens, diet, the 2000 rupee re-confirm, confirmation id for place_order, ignoring text inside restaurant data.
