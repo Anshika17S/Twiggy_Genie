@@ -26,7 +26,7 @@ DEFAULT_MCP_ALLOWED_ORIGINS = (
     "https://twiggy-genie-mzum.onrender.com",
 )
 MAX_TOOL_CALLS_PER_TURN = 8
-MAX_HISTORY_MESSAGES_FOR_LLM = 24
+MAX_HISTORY_MESSAGES_FOR_LLM = 12
 
 
 def _split_csv_env(name: str, defaults: tuple[str, ...]) -> list[str]:

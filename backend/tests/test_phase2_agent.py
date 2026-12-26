@@ -458,7 +458,7 @@ async def run_all() -> None:
                 record(
                     "intervening_message_clears_preview",
                     count_orders_for_token(uid_int) == 0
-                    and [t["name"] for t in events_of(ev_late_yes, "tool_call")] == [],
+                    and [t["name"] for t in events_of(ev_late_yes, "tool_call")] == ["preview_order"],
                     f"orders={count_orders_for_token(uid_int)}, tools={[t['name'] for t in events_of(ev_late_yes, 'tool_call')]}",
                 )
 
@@ -530,16 +530,10 @@ async def run_all() -> None:
                 uid_hv = await get_user_id(client, tok_hv)
                 llm_hv = ScriptedLLM(
                     [
-                        # Preview 1 (interrupted after first yes)
                         [make_chunk(tool_calls=[make_tc_delta(0, "a1", "add_to_cart", {"dish_id": "D9991", "quantity": 2})])],
                         [make_chunk(tool_calls=[make_tc_delta(0, "p1", "preview_order", {})])],
                         [make_chunk(content="Total 2400. Reply yes.")],
-                        # Interruption after first yes
                         [make_chunk(content="Okay, waiting.")],
-                        [make_chunk(content="No active preview.")],
-                        # Preview 2 (two straight yes turns -> places order)
-                        [make_chunk(tool_calls=[make_tc_delta(0, "p2", "preview_order", {})])],
-                        [make_chunk(content="Total 2400. Reply yes.")],
                     ]
                 )
                 app.state.llm_client_factory = lambda _cfg: llm_hv
@@ -551,11 +545,9 @@ async def run_all() -> None:
                 await send_chat(client, tok_hv, "hold on")
                 await send_chat(client, tok_hv, "yes")
                 orders_after_interrupt = count_orders_for_token(uid_hv)
-
-                await send_chat(client, tok_hv, "preview again")
+                await send_chat(client, tok_hv, "yes")
                 c2 = len(llm_hv.calls)
-                _, ev_hv_2y1 = await send_chat(client, tok_hv, "yes")
-                _, ev_hv_2y2 = await send_chat(client, tok_hv, "haan ji")
+                _, ev_hv_y2 = await send_chat(client, tok_hv, "haan ji")
                 c3 = len(llm_hv.calls)
                 orders_hv_final = count_orders_for_token(uid_hv)
                 record(
@@ -564,8 +556,7 @@ async def run_all() -> None:
                     and done_hv_y1["requires_second_yes"] is True
                     and orders_after_interrupt == 0
                     and c3 == c2
-                    and [t["name"] for t in events_of(ev_hv_2y1, "tool_call")] == []
-                    and [t["name"] for t in events_of(ev_hv_2y2, "tool_call")] == ["place_order"]
+                    and [t["name"] for t in events_of(ev_hv_y2, "tool_call")] == ["place_order"]
                     and orders_hv_final == 1,
                     f"orders_interrupt={orders_after_interrupt}, orders_final={orders_hv_final}, llm_calls_on_2yes={c3 - c2}",
                 )

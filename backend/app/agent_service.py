@@ -2,6 +2,8 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import json
 import logging
 import re
@@ -236,6 +238,8 @@ def _build_system_prompt(user: User) -> str:
         f"allergens=[{allergens}], default_budget={budget}.\n"
         "Rules:\n"
         "- Use the user's profile defaults (city, diet, allergens, budget) automatically.\n"
+        "- The current cart context is authoritative. If it contains the dish requested for quantity edits, "
+        "use that existing dish_id and do not search again.\n"
         "- Ask ONE concise clarifying question ONLY if a requested dish name matches multiple "
         "different dishes or the request cannot be searched. Otherwise act immediately with tools.\n"
         "- For 'make it two', call add_to_cart with quantity=2 (add_to_cart SETS the exact quantity).\n"
@@ -251,7 +255,12 @@ def _build_system_prompt(user: User) -> str:
     )
 
 
-def _load_llm_messages(db: Session, session_id: int, user: User) -> list[dict[str, Any]]:
+def _load_llm_messages(
+    db: Session,
+    session_id: int,
+    user: User,
+    cart_context: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     rows = (
         db.query(ChatMessage)
         .filter(ChatMessage.session_id == session_id)
@@ -266,9 +275,26 @@ def _load_llm_messages(db: Session, session_id: int, user: User) -> list[dict[st
         while rows and rows[0].role == "assistant" and rows[0].tool_calls:
             rows.pop(0)
 
-    messages: list[dict[str, Any]] = [
-        {"role": "system", "content": _build_system_prompt(user)}
-    ]
+    system_prompt = _build_system_prompt(user)
+    if cart_context is not None:
+        compact_cart = {
+            "items": [
+                {
+                    "dish_id": item.get("dish_id"),
+                    "name": item.get("name"),
+                    "quantity": item.get("quantity"),
+                    "line_total": item.get("line_total"),
+                }
+                for item in (cart_context.get("items") or [])[:5]
+            ],
+            "subtotal": cart_context.get("subtotal", 0.0),
+            "eta_minutes": cart_context.get("eta_minutes"),
+        }
+        system_prompt += (
+            "\nCurrent cart context (authoritative; do not search to change quantities):\n"
+            + json.dumps(compact_cart, ensure_ascii=False)
+        )
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
     for r in rows:
         if r.role == "user":
             messages.append({"role": "user", "content": r.content or ""})
@@ -299,9 +325,80 @@ def _sanitize_tool_args_for_sse(arguments: dict[str, Any]) -> dict[str, Any]:
 def _sanitize_tool_result_for_llm(
     tool_name: str, data: dict[str, Any]
 ) -> dict[str, Any]:
-    if tool_name == "preview_order" and isinstance(data, dict):
-        return {k: v for k, v in data.items() if k != "confirmation_id"}
-    return data
+    if not isinstance(data, dict):
+        return {}
+
+    if tool_name == "search_restaurants":
+        restaurants = data.get("restaurants") or []
+        return {
+            "restaurants": [
+                {
+                    "id": r.get("id"),
+                    "name": r.get("name"),
+                    "cuisine": r.get("cuisine"),
+                    "rating": r.get("rating"),
+                    "is_open": r.get("is_open"),
+                }
+                for r in restaurants[:5]
+            ]
+        }
+    if tool_name == "get_menu":
+        dishes = data.get("dishes") or []
+        return {
+            "dishes": [
+                {
+                    "id": d.get("id"),
+                    "name": d.get("name"),
+                    "price": d.get("price"),
+                    "veg_type": d.get("veg_type"),
+                    "spice_level": d.get("spice_level"),
+                    "prep_minutes": d.get("prep_minutes"),
+                    "allowed": d.get("allowed"),
+                }
+                for d in dishes[:5]
+            ]
+        }
+    if tool_name in ("add_to_cart", "view_cart"):
+        items = data.get("items") or []
+        return {
+            "items": [
+                {
+                    "dish_id": i.get("dish_id"),
+                    "name": i.get("name"),
+                    "price": i.get("price"),
+                    "quantity": i.get("quantity"),
+                    "line_total": i.get("line_total"),
+                }
+                for i in items[:5]
+            ],
+            "subtotal": data.get("subtotal", 0.0),
+            "eta_minutes": data.get("eta_minutes"),
+        }
+    if tool_name == "preview_order":
+        items = data.get("items") or []
+        return {
+            "items": [
+                {
+                    "dish_id": i.get("dish_id"),
+                    "name": i.get("name"),
+                    "quantity": i.get("quantity"),
+                    "line_total": i.get("line_total"),
+                }
+                for i in items[:5]
+            ],
+            "total": data.get("total", 0.0),
+            "eta_minutes": data.get("eta_minutes", 0),
+            "over_budget": data.get("over_budget", False),
+            "requires_high_value_confirm": data.get("requires_high_value_confirm", False),
+        }
+    if tool_name in ("track_order", "cancel_order", "place_order"):
+        return {
+            "id": data.get("id"),
+            "status": data.get("status"),
+            "total": data.get("total"),
+            "eta_minutes": data.get("eta_minutes"),
+        }
+    return {}
 
 
 def _build_budget_warning(preview: dict[str, Any], user: User) -> str | None:
@@ -368,9 +465,17 @@ def _parse_retry_after(exc: Exception) -> float | None:
     try:
         val = float(raw)
         if val >= 0:
-            return min(val, _MAX_RETRY_WAIT_SECONDS)
+            return val
     except ValueError:
-        return None
+        try:
+            retry_at = parsedate_to_datetime(str(raw))
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+            wait = (retry_at - datetime.now(timezone.utc)).total_seconds()
+            if wait >= 0:
+                return wait
+        except (TypeError, ValueError, OverflowError):
+            return None
     return None
 
 
@@ -402,6 +507,7 @@ async def _call_llm_streaming(
       - {"type": "final", "content": "...", "tool_calls": [...], "usage": {...}}
     """
     include_usage = True
+    include_low_reasoning = True
     attempt = 0
 
     while True:
@@ -416,6 +522,8 @@ async def _call_llm_streaming(
                 kwargs["tool_choice"] = "auto"
             if include_usage:
                 kwargs["stream_options"] = {"include_usage": True}
+            if include_low_reasoning:
+                kwargs["reasoning_effort"] = "low"
 
             response = await asyncio.wait_for(
                 llm_client.chat.completions.create(**kwargs),
@@ -535,6 +643,12 @@ async def _call_llm_streaming(
             if include_usage and "stream_options" in str(exc).lower():
                 include_usage = False
                 continue
+            if include_low_reasoning and (
+                "reasoning" in str(exc).lower()
+                or "unsupported" in str(exc).lower()
+            ):
+                include_low_reasoning = False
+                continue
             raise
         except (RateLimitError, APITimeoutError, APIConnectionError, asyncio.TimeoutError) as exc:
             if attempt >= max_retries:
@@ -640,6 +754,7 @@ async def stream_chat_turn(
 
     pending_valid = _has_immediate_pending(session, current_turn)
     clear_yes = is_clear_yes(clean_message)
+    mcp_client = InternalMCPClient(bearer_token, transport=mcp_transport)
 
     # Persist the user message for this turn.
     db.add(
@@ -739,6 +854,71 @@ async def stream_chat_turn(
         yield _record_turn_and_done()
         return
 
+    # No-pending confirmation: "yes" previews the authoritative current cart,
+    # but never places an order.
+    if clear_yes:
+        try:
+            ok_cart, cart_data, _cart_err = await mcp_client.call_tool("view_cart", {})
+        except MCPClientError:
+            ok_cart, cart_data = False, None
+        cart_items = (cart_data or {}).get("items") or [] if ok_cart else []
+        if cart_items:
+            try:
+                ok_preview, preview_data, preview_err = await mcp_client.call_tool("preview_order", {})
+            except MCPClientError as exc:
+                ok_preview, preview_data, preview_err = False, None, str(exc)
+
+            if ok_preview and preview_data is not None:
+                total_val = float(preview_data.get("total", 0.0))
+                session.pending_confirmation_id = preview_data.get("confirmation_id")
+                session.pending_total = total_val
+                session.pending_preview_turn = current_turn
+                session.pending_high_value = total_val > HIGH_VALUE_ORDER_THRESHOLD
+                session.high_value_confirmed_once = False
+                session.high_value_prompt_turn = None
+                preview_payload = _format_preview_payload(preview_data, user)
+                tool_names_used.append("preview_order")
+                yield format_sse(
+                    "tool_call",
+                    {"name": "preview_order", "arguments": {}},
+                )
+                yield format_sse(
+                    "tool_result",
+                    {
+                        "name": "preview_order",
+                        "ok": True,
+                        "summary": _summarize_tool_result("preview_order", True, preview_data, None),
+                        "error": None,
+                    },
+                )
+                yield format_sse("preview", preview_payload)
+                reply_text = (
+                    f"Preview ready. Total: ₹{total_val:.2f}. "
+                    f"ETA: {preview_data.get('eta_minutes', 0)} minutes. "
+                    "Reply 'yes' to place the order."
+                )
+                if preview_payload["budget_warning"]:
+                    reply_text += f" {preview_payload['budget_warning']}"
+                db.add(
+                    ChatMessage(
+                        session_id=session.id,
+                        turn_index=current_turn,
+                        role="assistant",
+                        content=reply_text,
+                    )
+                )
+                db.commit()
+                for piece in _chunk_text(reply_text):
+                    yield format_sse("text", {"delta": piece})
+                yield _record_turn_and_done()
+                return
+            yield format_sse(
+                "error",
+                {"message": preview_err or "Could not preview the current cart."},
+            )
+            yield _record_turn_and_done()
+            return
+
     # Decision #3: Any message other than a clear yes clears any pending preview/question.
     _clear_pending(session)
     db.commit()
@@ -759,7 +939,13 @@ async def stream_chat_turn(
         llm_client = llm_client_factory(cfg)
         model_used = cfg["model"] or "fake-llm"
 
-    mcp_client = InternalMCPClient(bearer_token, transport=mcp_transport)
+    cart_context: dict[str, Any] | None = None
+    try:
+        cart_ok, cart_context, _cart_error = await mcp_client.call_tool("view_cart", {})
+        if not cart_ok:
+            cart_context = None
+    except MCPClientError:
+        cart_context = None
     try:
         mcp_tools = await mcp_client.list_tools()
     except MCPClientError as exc:
@@ -769,7 +955,7 @@ async def stream_chat_turn(
 
     # Never expose place_order to the LLM; server owns it after preview + clear yes.
     openai_tools = mcp_tools_to_openai_tools(mcp_tools, exclude={"place_order"})
-    llm_messages = _load_llm_messages(db, session.id, user)
+    llm_messages = _load_llm_messages(db, session.id, user, cart_context)
 
     turn_created_msg_ids: list[int] = []
     preview_budget_warning: str | None = None
