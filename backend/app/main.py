@@ -1,6 +1,9 @@
+import asyncio
 from contextlib import asynccontextmanager
+import json
 import os
 from pathlib import Path
+import time
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,7 +28,7 @@ from .catalog_service import (
     get_menu as get_menu_service,
     search_restaurants as search_restaurants_service,
 )
-from .database import get_db, init_db
+from .database import SessionLocal, get_db, init_db
 from .mcp_server import mcp, mcp_asgi_app
 from .models import User
 from .order_service import (
@@ -54,6 +57,8 @@ from .schemas import (
     UpdateCartItemRequest,
 )
 from .security import (
+    authenticate_bearer_header,
+    authenticate_token_value,
     create_auth_token,
     get_current_user,
     hash_password,
@@ -87,6 +92,7 @@ app.add_middleware(
 )
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "frontend"
+ORDER_TRACKING_POLL_SECONDS = 2.0
 
 
 @app.get("/", include_in_schema=False)
@@ -372,6 +378,55 @@ def _extract_bearer_token(request: Request) -> str:
             status_code=401, detail="Missing or invalid Authorization header."
         )
     return parts[1]
+
+
+async def _stream_order_status(order_id: int, raw_token: str):
+    previous_status = None
+    last_heartbeat = time.monotonic()
+    while True:
+        try:
+            with SessionLocal() as db:
+                user = authenticate_token_value(db, raw_token)
+                order = get_order(db, user, order_id)
+                event_data = {
+                    "order_id": order["id"],
+                    "status": order["status"],
+                    "updated_at": order["updated_at"],
+                }
+        except HTTPException as exc:
+            yield f"event: error\ndata: {json.dumps({'message': str(exc.detail)})}\n\n"
+            return
+
+        if event_data["status"] != previous_status:
+            yield f"event: status\ndata: {json.dumps(event_data, default=str)}\n\n"
+            previous_status = event_data["status"]
+        elif time.monotonic() - last_heartbeat >= 15:
+            yield ": keep-alive\n\n"
+            last_heartbeat = time.monotonic()
+
+        if event_data["status"] in {"DELIVERED", "CANCELLED"}:
+            return
+        await asyncio.sleep(ORDER_TRACKING_POLL_SECONDS)
+
+
+@app.get("/api/orders/{order_id}/events")
+def stream_order_tracking(order_id: int, request: Request) -> StreamingResponse:
+    raw_token = _extract_bearer_token(request)
+    db = SessionLocal()
+    try:
+        user = authenticate_bearer_header(db, request.headers.get("authorization"))
+        get_order(db, user, order_id)
+    finally:
+        db.close()
+
+    return StreamingResponse(
+        _stream_order_status(order_id, raw_token),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.post("/api/chat")

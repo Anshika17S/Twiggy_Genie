@@ -7,9 +7,12 @@ const authForm = $("auth-form");
 const conversation = $("conversation");
 const cartItems = $("cart-items");
 const trace = $("tool-trace");
+const orderStatusList = $("order-status-list");
 let authMode = "login";
 let token = sessionStorage.getItem("twiggyToken") || "";
 let sending = false;
+const orderStreams = new Map();
+const orderStatusCards = new Map();
 
 function setStatus(element, message, isError = false) {
   element.textContent = message || "";
@@ -85,6 +88,10 @@ async function enterApp() {
 }
 
 function leaveApp() {
+  for (const controller of orderStreams.values()) controller.abort();
+  orderStreams.clear();
+  orderStatusCards.clear();
+  orderStatusList.replaceChildren();
   token = "";
   sessionStorage.removeItem("twiggyToken");
   authScreen.hidden = false;
@@ -232,6 +239,84 @@ function addToolTrace(call) {
   return summary;
 }
 
+function setOrderStatus(orderId, message) {
+  let status = orderStatusCards.get(orderId);
+  if (!status) {
+    const card = document.createElement("section");
+    card.className = "order-status-card";
+    const heading = document.createElement("strong");
+    heading.textContent = `Order #${orderId}`;
+    status = document.createElement("p");
+    status.className = "order-status-value";
+    card.append(heading, status);
+    orderStatusList.append(card);
+    orderStatusCards.set(orderId, status);
+  }
+  status.textContent = message;
+}
+
+async function consumeEventStream(response, onEvent) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const consumeBlock = (block) => {
+    let eventName = "message";
+    const dataLines = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("event:")) eventName = line.slice(6).trim();
+      if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+    }
+    if (dataLines.length) onEvent(eventName, JSON.parse(dataLines.join("\n")));
+  };
+  while (true) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+    const blocks = buffer.split(/\r?\n\r?\n/);
+    buffer = blocks.pop() || "";
+    for (const block of blocks) consumeBlock(block);
+    if (done) break;
+  }
+  if (buffer.trim()) consumeBlock(buffer);
+}
+
+async function trackOrder(orderId) {
+  if (!Number.isSafeInteger(orderId) || orderId <= 0 || orderStreams.has(orderId)) return;
+  const controller = new AbortController();
+  orderStreams.set(orderId, controller);
+  setOrderStatus(orderId, "Connecting to live tracking…");
+  try {
+    const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/events`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "text/event-stream",
+      },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      let body = {};
+      try {
+        body = await response.json();
+      } catch {
+        body = {};
+      }
+      throw new Error(typeof body.detail === "string" ? body.detail : `Tracking failed (${response.status}).`);
+    }
+    await consumeEventStream(response, (eventName, data) => {
+      if (eventName === "status") {
+        setOrderStatus(orderId, `Status: ${data.status}`);
+      } else if (eventName === "error") {
+        setOrderStatus(orderId, data.message || "Live tracking stopped.");
+      }
+    });
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      setOrderStatus(orderId, `Live tracking unavailable: ${error.message}`);
+    }
+  } finally {
+    if (orderStreams.get(orderId) === controller) orderStreams.delete(orderId);
+  }
+}
+
 function processEvent(eventName, data, assistantMessage, traceState) {
   if (eventName === "text") {
     assistantMessage.textContent += data.delta || "";
@@ -244,6 +329,9 @@ function processEvent(eventName, data, assistantMessage, traceState) {
         ? data.summary || "Complete."
         : data.error || data.summary || "Tool failed.";
       traceState.currentSummary = null;
+    }
+    if (data.name === "place_order" && data.ok) {
+      void trackOrder(data.order_id);
     }
   } else if (eventName === "cart") {
     renderCart(data);
@@ -303,27 +391,7 @@ async function sendMessage(text) {
       throw new Error(typeof body.detail === "string" ? body.detail : `Chat failed (${response.status}).`);
     }
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    const consumeBlock = (block) => {
-      let eventName = "message";
-      const dataLines = [];
-      for (const line of block.split(/\r?\n/)) {
-        if (line.startsWith("event:")) eventName = line.slice(6).trim();
-        if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-      }
-      if (dataLines.length) dispatch(eventName, JSON.parse(dataLines.join("\n")));
-    };
-    while (true) {
-      const { value, done } = await reader.read();
-      buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
-      const blocks = buffer.split(/\r?\n\r?\n/);
-      buffer = blocks.pop() || "";
-      for (const block of blocks) consumeBlock(block);
-      if (done) break;
-    }
-    if (buffer.trim()) consumeBlock(buffer);
+    await consumeEventStream(response, dispatch);
     if (!assistantMessage.textContent && !traceState.currentSummary) {
       assistantMessage.textContent = "Genie finished this turn.";
     }

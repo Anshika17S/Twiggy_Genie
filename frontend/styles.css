@@ -407,6 +407,33 @@ main {
   margin: 0;
 }
 
+.order-status-list {
+  display: grid;
+  gap: 8px;
+  padding: 0 20px 12px;
+}
+
+.order-status-list:empty {
+  display: none;
+}
+
+.order-status-card {
+  padding: 10px 12px;
+  border: 1px solid #dce7cc;
+  border-radius: 10px;
+  background: #f5f7ef;
+  font-size: 12px;
+}
+
+.order-status-card strong {
+  color: var(--green);
+}
+
+.order-status-value {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
 .genie-message {
   align-self: flex-start;
   border: 1px solid #e9ecdf;

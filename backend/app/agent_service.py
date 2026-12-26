@@ -234,6 +234,7 @@ def _build_system_prompt(user: User) -> str:
     city = user.city or "not set"
     return (
         "You are Genie, Twiggy's food ordering assistant.\n"
+        "Reply in plain text only. Do not use Markdown or formatting markers such as ** or *.\n"
         f"User profile (enforced by server): city={city}, diet={diet}, "
         f"allergens=[{allergens}], default_budget={budget}.\n"
         "Rules:\n"
@@ -869,15 +870,15 @@ async def stream_chat_turn(
         except MCPClientError as exc:
             ok, data, err = False, None, str(exc)
 
-        yield format_sse(
-            "tool_result",
-            {
-                "name": "place_order",
-                "ok": ok,
-                "summary": _summarize_tool_result("place_order", ok, data, err),
-                "error": err,
-            },
-        )
+        place_order_result = {
+            "name": "place_order",
+            "ok": ok,
+            "summary": _summarize_tool_result("place_order", ok, data, err),
+            "error": err,
+        }
+        if ok and data is not None:
+            place_order_result["order_id"] = data.get("id")
+        yield format_sse("tool_result", place_order_result)
 
         if ok and data is not None:
             yield format_sse(

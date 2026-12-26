@@ -2,6 +2,7 @@
 
 import asyncio
 import faulthandler
+import json
 import os
 from pathlib import Path
 import sys
@@ -19,17 +20,22 @@ sys.path.insert(0, str(BACKEND_DIR))
 
 import httpx2
 
-from app import database
+from app import database, main, order_service
 from app.main import app
+from app.models import Order, Restaurant, utcnow
+from app.security import authenticate_token_value
 
 
 class FakeLLM:
     def __init__(self):
+        self.calls = []
         self.chat = SimpleNamespace(
             completions=SimpleNamespace(create=self.create)
         )
 
-    async def create(self, **_kwargs):
+    async def create(self, **kwargs):
+        self.calls.append(kwargs)
+
         async def chunks():
             delta = SimpleNamespace(content="Hello from the test Genie.", tool_calls=None)
             yield SimpleNamespace(choices=[SimpleNamespace(delta=delta)], usage=None)
@@ -37,10 +43,103 @@ class FakeLLM:
         return chunks()
 
 
+async def test_order_tracking_sse(client, owner_token: str) -> None:
+    other_signup = await client.post(
+        "/api/auth/signup",
+        json={
+            "name": "Other User",
+            "email": "phase3-other@example.test",
+            "password": "test-password",
+        },
+    )
+    assert other_signup.status_code == 201, other_signup.text
+    other_headers = {"Authorization": f"Bearer {other_signup.json()['token']}"}
+
+    with database.SessionLocal() as db:
+        owner = authenticate_token_value(db, owner_token)
+        db.add(
+            Restaurant(
+                id="R_PHASE3_TRACK",
+                name="Tracking Test Kitchen",
+                city="Bengaluru",
+                cuisine="Indian",
+                description="Test fixture",
+                lat=12.9716,
+                lng=77.5946,
+                rating=4.5,
+                open_hours="00:00-23:59",
+                is_open=True,
+                price_band=1,
+            )
+        )
+        db.flush()
+        order = Order(
+            user_id=owner.id,
+            restaurant_id="R_PHASE3_TRACK",
+            status="PLACED",
+            total=100,
+            eta_minutes=5,
+            created_at=utcnow(),
+            updated_at=utcnow(),
+        )
+        db.add(order)
+        db.commit()
+        db.refresh(order)
+        order_id = order.id
+
+    previous_poll = main.ORDER_TRACKING_POLL_SECONDS
+    previous_speed = order_service.get_sim_speed
+    main.ORDER_TRACKING_POLL_SECONDS = 0.02
+    order_service.get_sim_speed = lambda: 1.0
+
+    async def cancel_order_during_stream() -> None:
+        await asyncio.sleep(0.05)
+        with database.SessionLocal() as db:
+            db.query(Order).filter(Order.id == order_id).update(
+                {Order.status: "CANCELLED", Order.updated_at: utcnow()}
+            )
+            db.commit()
+
+    cancel_task = asyncio.create_task(cancel_order_during_stream())
+    try:
+        response = await asyncio.wait_for(
+            client.get(
+                f"/api/orders/{order_id}/events",
+                headers={"Authorization": f"Bearer {owner_token}"},
+            ),
+            timeout=5,
+        )
+        await asyncio.wait_for(cancel_task, timeout=2)
+    finally:
+        main.ORDER_TRACKING_POLL_SECONDS = previous_poll
+        order_service.get_sim_speed = previous_speed
+        if not cancel_task.done():
+            cancel_task.cancel()
+
+    status_events = []
+    for block in response.text.split("\n\n"):
+        if block.startswith("event: status"):
+            data_line = next(line for line in block.splitlines() if line.startswith("data:"))
+            status_events.append(json.loads(data_line[5:].strip()))
+
+    assert response.status_code == 200
+    assert [event["status"] for event in status_events] == ["PLACED", "CANCELLED"]
+    assert all(event["order_id"] == order_id for event in status_events)
+    assert not response.request.url.query
+
+    unauthenticated = await client.get(f"/api/orders/{order_id}/events")
+    foreign_order = await client.get(
+        f"/api/orders/{order_id}/events", headers=other_headers
+    )
+    assert unauthenticated.status_code == 401
+    assert foreign_order.status_code == 404
+
+
 async def run_smoke_test() -> None:
     transport = httpx2.ASGITransport(app=app)
     app.state.internal_mcp_transport = transport
-    app.state.llm_client_factory = lambda _config: FakeLLM()
+    fake_llm = FakeLLM()
+    app.state.llm_client_factory = lambda _config: fake_llm
 
     try:
         async with app.router.lifespan_context(app):
@@ -52,6 +151,7 @@ async def run_smoke_test() -> None:
                 home = await client.get("/")
                 assert home.status_code == 200
                 assert "Twiggy Genie" in home.text
+                assert '<details class="trace-panel" open>' in home.text
 
                 css = await client.get("/static/styles.css")
                 js = await client.get("/static/app.js")
@@ -111,11 +211,21 @@ async def run_smoke_test() -> None:
                 assert "event: text" in chat.text
                 assert "Hello from the test Genie." in chat.text
                 assert "event: done" in chat.text
+                system_prompt = fake_llm.calls[0]["messages"][0]["content"]
+                assert "plain text only" in system_prompt
+                assert "such as ** or *" in system_prompt
+
+                await asyncio.wait_for(
+                    test_order_tracking_sse(client, token),
+                    timeout=10,
+                )
 
                 assert app.router.routes[-1].path == "/mcp"
                 print("[PASS] root and static UI assets")
                 print("[PASS] signup, login, profile, and cart APIs")
                 print("[PASS] streamed chat API and final /mcp mount")
+                print("[PASS] plain-text prompt and default-open tool activity")
+                print("[PASS] authenticated order tracking SSE (owner-only, terminal status)")
     finally:
         app.state.internal_mcp_transport = None
         app.state.llm_client_factory = None
