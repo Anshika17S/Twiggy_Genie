@@ -367,6 +367,15 @@ def _sanitize_tool_result_for_llm(
                     "cuisine": r.get("cuisine"),
                     "rating": r.get("rating"),
                     "is_open": r.get("is_open"),
+                    "dishes": [
+                        {
+                            "id": dish.get("id"),
+                            "name": dish.get("name"),
+                            "price": dish.get("price"),
+                            "spice_level": dish.get("spice_level"),
+                        }
+                        for dish in (r.get("dishes") or [])[:3]
+                    ],
                 }
                 for r in restaurants[:5]
             ]
@@ -428,6 +437,22 @@ def _sanitize_tool_result_for_llm(
             "eta_minutes": data.get("eta_minutes"),
         }
     return {}
+
+
+def _summarize_repeated_search(data: dict[str, Any] | None) -> str:
+    restaurants = (data or {}).get("restaurants") or []
+    if not restaurants:
+        return "I repeated the same search and found no matching restaurants. Try changing a filter."
+
+    lines = ["I found these matching options:"]
+    for restaurant in restaurants[:5]:
+        lines.append(f"{restaurant.get('name', 'Restaurant')}:")
+        for dish in (restaurant.get("dishes") or [])[:3]:
+            lines.append(
+                f"- {dish.get('name', 'Dish')} — ₹{dish.get('price', 'price unavailable')}, "
+                f"spice {dish.get('spice_level', 'unknown')}/5"
+            )
+    return "\n".join(lines)
 
 
 def _build_budget_warning(preview: dict[str, Any], user: User) -> str | None:
@@ -1058,9 +1083,15 @@ async def stream_chat_turn(
             )
 
             hit_limit = False
+            duplicate_search_detected = False
+            other_tool_requested = False
+            duplicate_search_data: dict[str, Any] | None = None
+            duplicate_search_error: str | None = None
             for tc in tool_calls:
                 tc_id = tc["id"]
                 fn_name = tc["function"]["name"]
+                if fn_name != "search_restaurants":
+                    other_tool_requested = True
                 raw_args = tc["function"].get("arguments") or "{}"
                 try:
                     parsed_args = json.loads(raw_args) if raw_args else {}
@@ -1105,6 +1136,9 @@ async def stream_chat_turn(
                             cached = search_results_cache.get(search_key)
                             if cached is not None:
                                 ok, data, err = cached
+                                duplicate_search_detected = True
+                                duplicate_search_data = data
+                                duplicate_search_error = err
                             else:
                                 ok, data, err = await mcp_client.call_tool(
                                     fn_name, parsed_args
@@ -1121,9 +1155,12 @@ async def stream_chat_turn(
                                     relaxed_key = _search_cache_key(relaxed_args)
                                     relaxed = search_results_cache.get(relaxed_key)
                                     if relaxed is None:
-                                        relaxed = await mcp_client.call_tool(
-                                            fn_name, relaxed_args
-                                        )
+                                        try:
+                                            relaxed = await mcp_client.call_tool(
+                                                fn_name, relaxed_args
+                                            )
+                                        except MCPClientError as exc:
+                                            relaxed = (False, None, str(exc))
                                         search_results_cache[relaxed_key] = relaxed
                                     ok, data, err = relaxed
                                 search_results_cache[search_key] = (ok, data, err)
@@ -1133,6 +1170,10 @@ async def stream_chat_turn(
                             )
                     except MCPClientError as exc:
                         ok, data, err = False, None, str(exc)
+                        if fn_name == "search_restaurants":
+                            search_results_cache[
+                                _search_cache_key(parsed_args)
+                            ] = (ok, data, err)
 
                     yield format_sse(
                         "tool_result",
@@ -1206,6 +1247,24 @@ async def stream_chat_turn(
                 )
                 db.commit()
                 for piece in _chunk_text(wrap_msg):
+                    yield format_sse("text", {"delta": piece})
+                break
+            if duplicate_search_detected and not other_tool_requested:
+                final_assistant_text = (
+                    f"I already tried that search, but it failed: {duplicate_search_error}"
+                    if duplicate_search_error
+                    else _summarize_repeated_search(duplicate_search_data)
+                )
+                db.add(
+                    ChatMessage(
+                        session_id=session.id,
+                        turn_index=current_turn,
+                        role="assistant",
+                        content=final_assistant_text,
+                    )
+                )
+                db.commit()
+                for piece in _chunk_text(final_assistant_text):
                     yield format_sse("text", {"delta": piece})
                 break
 

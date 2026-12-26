@@ -415,12 +415,41 @@ async def run_all() -> None:
 
                 # Search normalization, one-time query relaxation, and duplicate suppression.
                 tok_search = await create_user_token(client, budget=1000)
+                with database.SessionLocal() as db:
+                    db.add(
+                        Restaurant(
+                            id="R_PHASE2_SEARCH",
+                            name="Phase Two Spice Kitchen",
+                            city="Bengaluru",
+                            cuisine="Indian",
+                            description="Test fixture",
+                            lat=12.9716,
+                            lng=77.5946,
+                            rating=4.8,
+                            open_hours="00:00-23:59",
+                            is_open=True,
+                            price_band=1,
+                        )
+                    )
+                    db.add(
+                        Dish(
+                            id="D_PHASE2_SEARCH",
+                            restaurant_id="R_PHASE2_SEARCH",
+                            name="Test Spicy Veg Bowl",
+                            veg_type="veg",
+                            jain_friendly=True,
+                            spice_level=3,
+                            allergens=[],
+                            price=250.0,
+                            prep_minutes=20,
+                            rating=4.7,
+                        )
+                    )
+                    db.commit()
                 llm_search = ScriptedLLM(
                     [
                         [make_chunk(tool_calls=[make_tc_delta(0, "s1", "search_restaurants", {"q": "unlikely-no-dish-match", "veg_only": True, "max_price": 300})])],
-                        [make_chunk(tool_calls=[make_tc_delta(0, "s2", "search_restaurants", {"q": "unlikely-no-dish-match", "veg_only": True, "max_price": 300})])],
-                        [make_chunk(tool_calls=[make_tc_delta(0, "s3", "search_restaurants", {"q": "spicy", "veg_only": True, "max_price": 300})])],
-                        [make_chunk(tool_calls=[make_tc_delta(0, "s4", "search_restaurants", {"q": "spicy", "veg_only": True, "max_price": 300})])],
+                        [make_chunk(tool_calls=[make_tc_delta(0, "s2", "search_restaurants", {"q": "spicy", "veg_only": True, "max_price": 300})])],
                         [make_chunk(content="Search complete.")],
                     ]
                 )
@@ -446,22 +475,35 @@ async def run_all() -> None:
                     for tool in llm_search.calls[0]["tools"]
                     if tool["function"]["name"] == "search_restaurants"
                 )
+                search_tool_message = next(
+                    message
+                    for message in llm_search.calls[1]["messages"]
+                    if message.get("role") == "tool"
+                    and message.get("name") == "search_restaurants"
+                )
+                search_result_for_llm = json.loads(search_tool_message["content"])
+                compact_dishes = search_result_for_llm["restaurants"][0]["dishes"]
                 record(
                     "spicy_search_normalized_and_deduplicated",
                     len(search_calls) == 2
                     and search_calls[0].get("q") == "unlikely-no-dish-match"
                     and search_calls[1].get("q") is None
+                    and len(search_tool_events) == 2
+                    and search_tool_events[0]["arguments"].get("min_spice") == 3
+                    and search_tool_events[1]["arguments"].get("min_spice") == 3
+                    and "q" not in search_tool_events[1]["arguments"]
+                    and len(llm_search.calls) == 2
+                    and len(llm_search.script) == 1
+                    and search_result_for_llm["restaurants"][0]["id"] == "R_PHASE2_SEARCH"
+                    and len(compact_dishes) <= 3
+                    and any(dish["id"] == "D_PHASE2_SEARCH" for dish in compact_dishes)
                     and all(
-                        event["arguments"].get("min_spice") == 3
-                        for event in search_tool_events
-                    )
-                    and all(
-                        "q" not in event["arguments"]
-                        for event in search_tool_events[2:]
+                        set(dish) == {"id", "name", "price", "spice_level"}
+                        for dish in compact_dishes
                     )
                     and "restaurant and dish names" in search_schema["properties"]["q"]["description"]
                     and "spicy" in search_schema["properties"]["min_spice"]["description"].lower()
-                    and len(search_tool_events) == 4,
+                    and "Test Spicy Veg Bowl" in combined_text(ev_search),
                     f"mcp_search_calls={search_calls}, errors={events_of(ev_search, 'error')}, llm_calls={len(llm_search.calls)}",
                 )
 
