@@ -120,8 +120,13 @@
             <form id="chat-form" class="chat-form">
               <label class="sr-only" for="chat-input">Message Genie</label>
               <textarea id="chat-input" rows="1" maxlength="2000" placeholder="Try “spicy veg under ₹300”" required></textarea>
+              <button id="mic-button" class="button button-secondary voice-mic" type="button" aria-label="Speak your message" title="Speak your message">Mic</button>
               <button id="chat-submit" class="button button-primary send-button" type="submit" aria-label="Send message">Send</button>
             </form>
+            <div class="voice-controls">
+              <button id="speech-toggle" class="button button-secondary speech-toggle" type="button" aria-pressed="false">Replies aloud: Off</button>
+              <p id="voice-note" class="voice-note" role="status" aria-live="polite" hidden></p>
+            </div>
             <p id="chat-status" class="status chat-status" role="status" aria-live="polite"></p>
           </section>
 

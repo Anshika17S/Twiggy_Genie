@@ -8,15 +8,98 @@ const conversation = $("conversation");
 const cartItems = $("cart-items");
 const trace = $("tool-trace");
 const orderStatusList = $("order-status-list");
+const SpeechRecognitionApi = window.SpeechRecognition || window.webkitSpeechRecognition;
+const speechOutputAvailable = typeof window.speechSynthesis !== "undefined"
+  && typeof window.SpeechSynthesisUtterance === "function";
 let authMode = "login";
 let token = sessionStorage.getItem("twiggyToken") || "";
 let sending = false;
+let voiceRecognition = null;
+let voiceListening = false;
+let speakRepliesAloud = false;
 const orderStreams = new Map();
 const orderStatusCards = new Map();
 
 function setStatus(element, message, isError = false) {
   element.textContent = message || "";
   element.classList.toggle("error", isError);
+}
+
+function stripBoldMarkers(text) {
+  return String(text || "").replace(/\*\*/g, "");
+}
+
+function initializeVoiceControls() {
+  const notices = [];
+  const micButton = $("mic-button");
+
+  if (typeof SpeechRecognitionApi === "function") {
+    voiceRecognition = new SpeechRecognitionApi();
+    voiceRecognition.lang = "en-IN";
+    voiceRecognition.interimResults = false;
+    voiceRecognition.continuous = false;
+    voiceRecognition.onstart = () => {
+      voiceListening = true;
+      micButton.disabled = true;
+      setStatus($("chat-status"), "Listening for your message…");
+    };
+    voiceRecognition.onresult = (event) => {
+      const transcript = Array.from(event.results)
+        .slice(event.resultIndex)
+        .filter((result) => result.isFinal)
+        .map((result) => result[0].transcript)
+        .join(" ")
+        .trim();
+      if (!transcript) return;
+      const input = $("chat-input");
+      input.value = transcript;
+      input.focus();
+      setStatus($("chat-status"), "Voice message ready. Press Send or Enter to send it.");
+    };
+    voiceRecognition.onerror = (event) => {
+      const errorMessages = {
+        "not-allowed": "Microphone permission was denied.",
+        "no-speech": "No speech was heard. Try again.",
+        "audio-capture": "No microphone is available.",
+      };
+      setStatus(
+        $("chat-status"),
+        errorMessages[event.error] || "Voice input could not start.",
+        true,
+      );
+    };
+    voiceRecognition.onend = () => {
+      voiceListening = false;
+      micButton.disabled = sending;
+      if ($("chat-status").textContent === "Listening for your message…") {
+        setStatus($("chat-status"), "");
+      }
+    };
+  } else {
+    micButton.hidden = true;
+    notices.push("Voice input isn't supported in this browser.");
+  }
+
+  if (!speechOutputAvailable) {
+    $("speech-toggle").disabled = true;
+    $("speech-toggle").textContent = "Replies aloud unavailable";
+    notices.push("Speech output isn't supported in this browser.");
+  }
+  $("voice-note").textContent = notices.join(" ");
+  $("voice-note").hidden = notices.length === 0;
+}
+
+function speakReply(text) {
+  const reply = stripBoldMarkers(text).trim();
+  if (!reply || !speakRepliesAloud || !speechOutputAvailable) return;
+  window.speechSynthesis.cancel();
+  const utterance = new window.SpeechSynthesisUtterance(reply);
+  utterance.lang = "en-IN";
+  utterance.onerror = (event) => {
+    if (event.error === "canceled" || event.error === "interrupted") return;
+    setStatus($("chat-status"), "Speech output could not read this reply.", true);
+  };
+  window.speechSynthesis.speak(utterance);
 }
 
 function setAuthMode(mode) {
@@ -88,6 +171,8 @@ async function enterApp() {
 }
 
 function leaveApp() {
+  if (voiceListening && voiceRecognition) voiceRecognition.abort();
+  if (speechOutputAvailable) window.speechSynthesis.cancel();
   for (const controller of orderStreams.values()) controller.abort();
   orderStreams.clear();
   orderStatusCards.clear();
@@ -144,7 +229,7 @@ function addMessage(role, content) {
   const bubble = document.createElement("div");
   bubble.className = `message ${role === "user" ? "user-message" : "genie-message"}`;
   const paragraph = document.createElement("p");
-  paragraph.textContent = content || "";
+  paragraph.textContent = role === "assistant" ? stripBoldMarkers(content) : content || "";
   bubble.append(paragraph);
   conversation.append(bubble);
   conversation.scrollTop = conversation.scrollHeight;
@@ -336,7 +421,13 @@ async function trackOrder(orderId, initialStatus = null) {
 
 function processEvent(eventName, data, assistantMessage, traceState) {
   if (eventName === "text") {
-    assistantMessage.textContent += data.delta || "";
+    const combined = traceState.pendingAsterisks + (data.delta || "");
+    const trailingAsterisks = combined.match(/\*+$/);
+    traceState.pendingAsterisks = trailingAsterisks ? trailingAsterisks[0] : "";
+    const visible = traceState.pendingAsterisks
+      ? combined.slice(0, -traceState.pendingAsterisks.length)
+      : combined;
+    assistantMessage.textContent += stripBoldMarkers(visible);
   } else if (eventName === "tool_call") {
     traceState.currentSummary = addToolTrace(data);
   } else if (eventName === "tool_result") {
@@ -355,12 +446,16 @@ function processEvent(eventName, data, assistantMessage, traceState) {
   } else if (eventName === "preview") {
     renderPreview(data);
   } else if (eventName === "done") {
+    assistantMessage.textContent += stripBoldMarkers(traceState.pendingAsterisks);
+    traceState.pendingAsterisks = "";
     if (!data.pending_confirmation) $("preview-card").hidden = true;
     if (data.requires_second_yes) {
       $("preview-note").textContent = "This is a high-value order. A second clear “yes” is required.";
     }
     setStatus($("chat-status"), "");
   } else if (eventName === "error") {
+    assistantMessage.textContent += stripBoldMarkers(traceState.pendingAsterisks);
+    traceState.pendingAsterisks = "";
     assistantMessage.textContent += `${assistantMessage.textContent ? "\n" : ""}${data.message || "Something went wrong."}`;
     setStatus($("chat-status"), data.message || "Something went wrong.", true);
   }
@@ -371,6 +466,7 @@ function setSending(value) {
   sending = value;
   $("chat-submit").disabled = value;
   $("chat-input").disabled = value;
+  $("mic-button").disabled = value || voiceListening;
   $("preview-yes").disabled = value;
   $("preview-no").disabled = value;
 }
@@ -382,9 +478,13 @@ async function sendMessage(text) {
   const assistantMessage = addMessage("assistant", "");
   setSending(true);
   setStatus($("chat-status"), "Genie is thinking…");
-  const traceState = { currentSummary: null };
+  const traceState = { currentSummary: null, pendingAsterisks: "" };
+  let turnCompleted = false;
+  let turnHadError = false;
 
   function dispatch(eventName, data) {
+    if (eventName === "done") turnCompleted = true;
+    if (eventName === "error") turnHadError = true;
     processEvent(eventName, data, assistantMessage, traceState);
   }
 
@@ -412,9 +512,12 @@ async function sendMessage(text) {
     if (!assistantMessage.textContent && !traceState.currentSummary) {
       assistantMessage.textContent = "Genie finished this turn.";
     }
+    if (turnCompleted && !turnHadError) {
+      speakReply(assistantMessage.textContent);
+    }
     if (!$("preview-card").hidden) await refreshCart();
   } catch (error) {
-    assistantMessage.textContent = error.message;
+    assistantMessage.textContent = stripBoldMarkers(error.message);
     setStatus($("chat-status"), error.message, true);
   } finally {
     setSending(false);
@@ -444,6 +547,23 @@ $("chat-form").addEventListener("submit", sendChatForm);
 $("refresh-cart").addEventListener("click", refreshCart);
 $("preview-yes").addEventListener("click", () => respondToPreview("yes"));
 $("preview-no").addEventListener("click", () => respondToPreview("no"));
+$("mic-button").addEventListener("click", () => {
+  if (!voiceRecognition || sending || voiceListening) return;
+  try {
+    voiceRecognition.start();
+  } catch (error) {
+    setStatus($("chat-status"), `Voice input could not start: ${error.message}`, true);
+  }
+});
+$("speech-toggle").addEventListener("click", () => {
+  if (!speechOutputAvailable) return;
+  speakRepliesAloud = !speakRepliesAloud;
+  $("speech-toggle").textContent = `Replies aloud: ${speakRepliesAloud ? "On" : "Off"}`;
+  $("speech-toggle").setAttribute("aria-pressed", String(speakRepliesAloud));
+  if (!speakRepliesAloud) window.speechSynthesis.cancel();
+});
+
+initializeVoiceControls();
 
 if (token) {
   enterApp().catch((error) => {

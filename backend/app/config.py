@@ -65,6 +65,7 @@ def get_internal_mcp_host_header(mcp_url: str | None = None) -> str:
 def get_llm_config() -> dict:
     timeout_raw = os.getenv("LLM_TIMEOUT_SECONDS", "30").strip()
     retries_raw = os.getenv("LLM_MAX_RETRIES", "2").strip()
+    retry_wait_raw = os.getenv("LLM_MAX_RETRY_WAIT_SECONDS", "20").strip()
     try:
         timeout = max(1.0, float(timeout_raw)) if timeout_raw else 30.0
     except ValueError:
@@ -73,6 +74,12 @@ def get_llm_config() -> dict:
         max_retries = max(0, min(5, int(retries_raw))) if retries_raw else 2
     except ValueError:
         max_retries = 2
+    try:
+        retry_wait = float(retry_wait_raw) if retry_wait_raw else 20.0
+        if not math.isfinite(retry_wait) or retry_wait < 0:
+            retry_wait = 20.0
+    except ValueError:
+        retry_wait = 20.0
 
     return {
         "api_key": os.getenv("LLM_API_KEY", "").strip(),
@@ -80,6 +87,7 @@ def get_llm_config() -> dict:
         "model": os.getenv("LLM_MODEL", "").strip(),
         "timeout_seconds": timeout,
         "max_retries": max_retries,
+        "max_retry_wait_seconds": retry_wait,
     }
 
 

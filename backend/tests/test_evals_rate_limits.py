@@ -21,6 +21,7 @@ os.environ["LLM_BASE_URL"] = "https://fake.invalid/v1"
 os.environ["LLM_MODEL"] = "fake-eval-model"
 os.environ["LLM_MAX_RETRIES"] = "2"
 os.environ["LLM_TIMEOUT_SECONDS"] = "30"
+os.environ["LLM_MAX_RETRY_WAIT_SECONDS"] = "20"
 sys.path.insert(0, str(ROOT))
 
 import httpx2

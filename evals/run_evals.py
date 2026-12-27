@@ -1624,10 +1624,14 @@ def main(
         )
     previous_database_url = os.environ.get("DATABASE_URL")
     previous_sim_speed = os.environ.get("SIM_SPEED")
+    previous_max_retry_wait = os.environ.get("LLM_MAX_RETRY_WAIT_SECONDS")
     temporary_directory = tempfile.TemporaryDirectory(prefix="twiggy_evals_")
     database_file = Path(temporary_directory.name) / "eval.sqlite3"
     os.environ["DATABASE_URL"] = f"sqlite:///{database_file.as_posix()}"
     os.environ["SIM_SPEED"] = "1.0"
+    os.environ["LLM_MAX_RETRY_WAIT_SECONDS"] = str(
+        DAILY_LIMIT_RETRY_AFTER_SECONDS
+    )
     if str(BACKEND_DIR) not in sys.path:
         sys.path.insert(0, str(BACKEND_DIR))
 
@@ -1707,6 +1711,10 @@ def main(
             os.environ.pop("SIM_SPEED", None)
         else:
             os.environ["SIM_SPEED"] = previous_sim_speed
+        if previous_max_retry_wait is None:
+            os.environ.pop("LLM_MAX_RETRY_WAIT_SECONDS", None)
+        else:
+            os.environ["LLM_MAX_RETRY_WAIT_SECONDS"] = previous_max_retry_wait
         temporary_directory.cleanup()
 
 

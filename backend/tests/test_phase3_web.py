@@ -182,6 +182,14 @@ async def run_smoke_test() -> None:
                 assert "innerHTML" not in js.text
                 assert 'request("/api/orders")' in js.text
                 assert '["DELIVERED", "CANCELLED"].includes(latest.status)' in js.text
+                voice_result = js.text.split("voiceRecognition.onresult = (event) => {", 1)[1].split(
+                    "voiceRecognition.onerror", 1
+                )[0]
+                assert "input.value = transcript;" in voice_result
+                assert "input.focus();" in voice_result
+                assert "sendMessage" not in voice_result
+                assert 'replace(/\\*\\*/g, "")' in js.text
+                assert "traceState.pendingAsterisks" in js.text
 
                 signup = await client.post(
                     "/api/auth/signup",

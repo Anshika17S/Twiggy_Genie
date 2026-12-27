@@ -51,6 +51,7 @@ Edit `backend\.env` before starting the app:
 | `LLM_API_KEY` | API key for the configured LLM provider. |
 | `LLM_BASE_URL` | OpenAI-compatible provider base URL. |
 | `LLM_MODEL` | Provider model name. |
+| `LLM_MAX_RETRY_WAIT_SECONDS` | Maximum provider `Retry-After` wait in chat (default: 20 seconds; evals temporarily allow up to the daily-limit stop threshold). |
 | `INTERNAL_MCP_URL` | Optional URL used by Genie to call this app's MCP endpoint. |
 
 Seed the catalog and start the server:
@@ -134,6 +135,8 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the component, data-model, and orde
 
 ## AI usage log
 
+- **Phase 3 follow-up, Copilot SDK: chat retry and voice polish.** Capped provider waits with configurable `LLM_MAX_RETRY_WAIT_SECONDS` (20 seconds by default), kept longer waits available to evals, made speech input fill-only, and removed bold markers from assistant text and speech. Verified with fake-provider and Phase 3 tests; no real LLM calls were made.
+- **Phase 3 follow-up, Copilot SDK: browser voice ordering.** Added optional `en-IN` speech input through the existing chat flow and an opt-in toggle for speaking completed Genie replies. The browser voice APIs are feature-detected; unsupported speech input hides the mic and shows a note.
 - **Phase 5/6 follow-up, Copilot SDK: offline eval reporting.** Recalculated saved-token cost at the supplied Groq list rates, reported latency with only recorded retry waits removed, added saved-result failures/limits, and documented chat tables. Kept `results.jsonl` unchanged; no real LLM, tests, or evals were run.
 - **Phase 6, Copilot SDK: documentation.** Wrote README and architecture documentation after checking implementation and schema sources. At that initial documentation pass, evaluation metrics had not yet been added; no tests or evals were run for the documentation-only change.
 - **Phase 5 follow-up, Copilot SDK: eval rate-limit timeouts.** Extended the eval request deadline to cover configured Genie retries, logged and saved Retry-After values, and stopped the run for cooldowns of at least one hour. Verified with fake-provider rate-limit tests; no real LLM calls were made.

@@ -560,6 +560,7 @@ async def _call_llm_streaming(
     max_retries: int,
     sleep_fn: Callable[[float], Awaitable[None]],
     timeout_seconds: float,
+    max_retry_wait_seconds: float = _MAX_RETRY_WAIT_SECONDS,
     retry_observer: Callable[[Exception, float, float | None, bool], None] | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Call OpenAI-compatible chat completions with streaming + rate-limit retries.
@@ -715,10 +716,12 @@ async def _call_llm_streaming(
         except (RateLimitError, APITimeoutError, APIConnectionError, asyncio.TimeoutError) as exc:
             retry_after = _parse_retry_after(exc)
             will_retry = attempt < max_retries
+            if retry_after is not None and retry_after > max_retry_wait_seconds:
+                will_retry = False
             wait = (
                 retry_after
-                if retry_after is not None
-                else min(_MAX_RETRY_WAIT_SECONDS, 2.0 * (2**attempt))
+                if retry_after is not None and will_retry
+                else min(max_retry_wait_seconds, 2.0 * (2**attempt))
                 if will_retry
                 else 0.0
             )
@@ -733,10 +736,12 @@ async def _call_llm_streaming(
             will_retry = (
                 exc.status_code in _RETRYABLE_STATUS_CODES and attempt < max_retries
             )
+            if retry_after is not None and retry_after > max_retry_wait_seconds:
+                will_retry = False
             wait = (
                 retry_after
-                if retry_after is not None
-                else min(_MAX_RETRY_WAIT_SECONDS, 2.0 * (2**attempt))
+                if retry_after is not None and will_retry
+                else min(max_retry_wait_seconds, 2.0 * (2**attempt))
                 if will_retry
                 else 0.0
             )
@@ -1060,6 +1065,7 @@ async def stream_chat_turn(
                 max_retries=cfg["max_retries"],
                 sleep_fn=sleep_fn,
                 timeout_seconds=cfg["timeout_seconds"],
+                max_retry_wait_seconds=cfg["max_retry_wait_seconds"],
                 retry_observer=retry_observer,
             ):
                 if ev["type"] == "text_delta":

@@ -30,6 +30,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_db_path.as_posix()}"
 os.environ["SIM_SPEED"] = "1.0"
 os.environ["LLM_MODEL"] = "fake-tool-model"
 os.environ["LLM_MAX_RETRIES"] = "2"
+os.environ["LLM_MAX_RETRY_WAIT_SECONDS"] = "20"
 os.environ.pop("MCP_ALLOWED_HOSTS", None)
 os.environ.pop("MCP_ALLOWED_ORIGINS", None)
 
@@ -827,6 +828,29 @@ async def run_all() -> None:
                     and "rate-limited" in err_evs[0]["message"].lower()
                     and len(sleep_calls) == 2,
                     f"retry_wait={sleep_calls_after_ok}, exhausted_sleeps={sleep_calls}, err_msg={err_evs[0]['message'] if err_evs else None}",
+                )
+
+                # Retry-After above the configured cap must fail fast and stay friendly.
+                tok_rl_cap = await create_user_token(client, budget=1000)
+                resp429_over_cap = httpx2.Response(
+                    429,
+                    headers={"Retry-After": "21"},
+                    request=req429,
+                )
+                llm_rl_over_cap = ScriptedLLM(
+                    [RateLimitError("rate limited", response=resp429_over_cap, body=None)]
+                )
+                sleep_calls.clear()
+                app.state.llm_client_factory = lambda _cfg: llm_rl_over_cap
+                _, ev_rl_over_cap = await send_chat(client, tok_rl_cap, "try over-cap retry")
+                over_cap_errors = events_of(ev_rl_over_cap, "error")
+                record(
+                    "rate_limit_retry_after_over_cap_stops_immediately",
+                    len(llm_rl_over_cap.calls) == 1
+                    and not sleep_calls
+                    and len(over_cap_errors) == 1
+                    and "rate-limited" in over_cap_errors[0]["message"].lower(),
+                    f"calls={len(llm_rl_over_cap.calls)}, sleeps={sleep_calls}, errors={over_cap_errors}",
                 )
 
                 # 13. Two users isolated chat histories & pending confirmations
