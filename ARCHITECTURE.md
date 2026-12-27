@@ -2,12 +2,12 @@
 
 ## System overview
 
-The browser receives static HTML, CSS, and JavaScript from FastAPI at `/`. It sends authenticated REST requests to the same app. Genie streams chat events from `/api/chat`, calls an OpenAI-compatible LLM, and uses an internal Streamable HTTP MCP client to reach the app's authenticated `/mcp` endpoint. REST and MCP operations share the catalog, cart, order, and safety services.
+The browser receives static HTML, CSS, and JavaScript from FastAPI at `/`. It sends authenticated REST requests to the same app. Optional voice input and spoken replies use the browser's Web Speech API. Genie streams chat events from `/api/chat`, calls an OpenAI-compatible LLM, and uses an internal Streamable HTTP MCP client to reach the app's authenticated `/mcp` endpoint. REST and MCP operations share the catalog, cart, order, and safety services.
 
 ```mermaid
 flowchart LR
     Browser[Browser]
-    Web[FastAPI serves frontend HTML CSS JS at /]
+    Web["FastAPI serves frontend HTML CSS JS at /"]
     API[FastAPI REST API and SSE]
     Genie[Genie agent]
     LLM[OpenAI-compatible LLM provider]
@@ -234,4 +234,4 @@ The status lifecycle is `PLACED` → `ACCEPTED` → `PREPARING` → `OUT_FOR_DEL
 - **External quotas:** Database hosting and the LLM provider are configured outside the repository. Provider or hosting quotas and free-tier limits can affect availability; their current plan, cost, and quota are not represented in code.
 - **Schema evolution:** Startup creates tables with SQLAlchemy `create_all`; no versioned migration tool is configured in the backend requirements.
 - **CORS configuration:** `CORS_ORIGINS` defaults to `*` in code when unset. Set it explicitly to the intended browser origins in a deployment.
-- **Evaluation:** Evaluation metrics remain **pending**; this document does not publish partial-run numbers.
+- **Evaluation:** 25 of 40 sample intents were run and 18 passed (72%). The failures and limits are listed in [README.md](./README.md#evaluation).

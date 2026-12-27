@@ -33,9 +33,12 @@ Voice input may miss a very short "yes"; say "yes please", type it, or use the Y
 | Order preview, confirmation, placement, cancellation | Implemented | API and MCP paths share the order service |
 | Live order status | Implemented | Authenticated `/api/orders/{order_id}/events` SSE endpoint; status progression is simulated |
 | Saved intent-evaluation results | 18/25 passed (72%) | Latest saved results; details and limitations below |
-| Public deployment availability | Not checked for this documentation update | URL above is the configured project URL |
+| Voice ordering, speech in and out (bonus) | Implemented | Chrome and Edge; a very short "yes" may be missed |
+| Preference memory from past orders | Not built | Planned next step |
+| Group orders | Not built | Out of scope |
+| Public deployment | Live on Render | Checked by hand on 27 Dec 2026 |
 
-There is no pre-created demo login in the repository. Create an account through **Create account**, or issue a test bearer token with the endpoint below.
+Use the demo login at the top, create your own account through **Create account**, or issue a test bearer token with the endpoint below.
 
 ## Windows setup
 
@@ -76,7 +79,7 @@ Open `http://localhost:8000/`. The app creates database tables during FastAPI st
 
 ## Login and test token
 
-The browser signup form creates a normal account; passwords must contain at least six characters. There are no shared demo credentials. `POST /api/eval/token` creates a new user without email/password and returns a bearer token; each call creates a separate user. Tokens are stored hashed and expire after 30 days.
+The browser signup form creates a normal account; passwords must contain at least six characters. A demo account for the live site is listed at the top of this file. `POST /api/eval/token` creates a new user without email/password and returns a bearer token; each call creates a separate user. Tokens are stored hashed and expire after 30 days.
 
 Example from Command Prompt against the local server:
 
@@ -146,6 +149,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the component, data-model, and orde
 
 ## AI usage log
 
+- **Claude chat: planning and guidance.** Used to write the build-plan files, review agent plans, and help debug deployment, tests and evals.
 - **Phase 3 follow-up, Copilot SDK: chat retry and voice polish.** Capped provider waits with configurable `LLM_MAX_RETRY_WAIT_SECONDS` (20 seconds by default), kept longer waits available to evals, made speech input fill-only, and removed bold markers from assistant text and speech. Verified with fake-provider and Phase 3 tests; no real LLM calls were made.
 - **Phase 3 follow-up, Copilot SDK: browser voice ordering.** Added optional `en-IN` speech input through the existing chat flow and an opt-in toggle for speaking completed Genie replies. The browser voice APIs are feature-detected; unsupported speech input hides the mic and shows a note.
 - **Phase 5/6 follow-up, Copilot SDK: offline eval reporting.** Recalculated saved-token cost at the supplied Groq list rates, reported latency with only recorded retry waits removed, added saved-result failures/limits, and documented chat tables. Kept `results.jsonl` unchanged; no real LLM, tests, or evals were run.
@@ -167,6 +171,3 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the component, data-model, and orde
 - **Phase 3 follow-up, Copilot SDK: live tracking.** Added bearer-authenticated SSE order tracking with owner checks and a short-lived database session per poll, a chat status card, plain-text reply guidance, and expanded tool activity. Validated in the Phase 3 smoke test with temporary SQLite.
 - **Phase 3 follow-up, Copilot SDK: restore tracking after refresh.** Reused the authenticated, owner-scoped orders API to restore the latest order card on app entry and reconnect SSE only for nonterminal orders. Added latest-order isolation coverage to the temporary-SQLite web test.
 - **Phase 4, Copilot SDK: hardening trap coverage.** Added missing temporary-SQLite MCP and fake-LLM cases for normalized allergen aliases, Jain/egg restrictions, missing/expired confirmations, changed cart/prices, cross-user order access, catalog injection, and “ignore my allergy.” Existing guardrail implementations passed without code changes.
-
-
-Voice input may miss a very short "yes"; say "yes please", type it, or use the Yes button.
