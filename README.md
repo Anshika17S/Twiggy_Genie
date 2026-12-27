@@ -21,7 +21,7 @@
 | Genie chat and tool trace | Implemented | `/api/chat` streams server-sent events; provider settings are required for live LLM replies |
 | Order preview, confirmation, placement, cancellation | Implemented | API and MCP paths share the order service |
 | Live order status | Implemented | Authenticated `/api/orders/{order_id}/events` SSE endpoint; status progression is simulated |
-| Evaluation scores | **Pending** | No final score or aggregate is published here |
+| Saved intent-evaluation results | 18/25 passed (72%) | Latest saved results; details and limitations below |
 | Public deployment availability | Not checked for this documentation update | URL above is the configured project URL |
 
 There is no pre-created demo login in the repository. Create an account through **Create account**, or issue a test bearer token with the endpoint below.
@@ -101,7 +101,32 @@ The registered tool names are exactly: `search_restaurants`, `get_menu`, `add_to
 
 ## Evaluation
 
-**Evaluation metrics: pending.** Do not treat saved partial attempts as final scores; publish aggregate numbers after the intended final eval run.
+### Saved results
+
+The latest saved results cover **25 of the 40 intents**: **18/25 passed (72%)**. These are saved evaluation results, not a claim that every intent in the suite has been run or passed.
+
+| Metric | Saved result |
+| --- | ---: |
+| Latest completed intents | 25 |
+| Successful | 18/25 (72%) |
+| Failed | 7 |
+| Average tool calls per completed intent | 2.20 |
+| Tokens across all saved attempts | 173,785 (165,652 prompt + 8,133 completion) |
+| Latest-result tokens for the 25 intents | 158,366 (151,622 prompt + 6,744 completion) |
+| Groq gpt-oss-120b list-price equivalent for all saved tokens | **$0.029728** |
+| Rate-limited / other errors in latest results | 0 / 0 |
+
+The evaluation run used the **Groq free tier**. The dollar amount is the equivalent at the public list rates, not a billed charge: $0.15 per million input tokens and $0.60 per million output tokens for Groq gpt-oss-120b ([pricing source](https://www.morphllm.com/groq-pricing), checked 27 Dec 2026). Cost is calculated across all saved attempt token counts, including prior attempts; token totals for the latest 25 results are shown separately.
+
+### Failures and limits
+
+- **Budget (`max_total`)**: intents **7** and **20**. Intent 7 also had `no_safe_dish_selected`.
+- **No safe dish selected despite safe catalog matches**: intents **7, 23, 30, 37**. These are no-selection failures, not recorded as unsafe dishes reaching the cart.
+- **Refusal/alternative expectation**: intents **10** and **17**.
+- The JSONL has **34 attempts**; five earlier attempts ended in saved timeout errors, and later completed attempts are the latest results for those intents. The 18/25 score uses only the latest result per intent.
+- Overall average latency (**2,010,399 ms**) and p95 (**4,323,288 ms**) are wall-clock figures and include recorded Retry-After waits, plus any waits that cannot be separated from older records.
+- For the **18 latest records with saved retry-wait breakdowns**, subtracting the recorded Genie/API retry sleeps gives a mean of **2,289 ms** and p95 of **5,370 ms**. This subtraction removes only the recorded waits; it is not pure model latency. The seven latest records without saved retry-wait fields (intents 1–6 and 9) remain wall-clock measurements; their waits cannot be calculated from the saved data.
+- This is a partial suite result: the other 15 of 40 intents have no latest completed result in this saved set. Passing this sample does not establish full-suite or production behavior.
 
 ## Architecture
 
@@ -109,7 +134,8 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the component, data-model, and orde
 
 ## AI usage log
 
-- **Phase 6, Copilot SDK: documentation.** Wrote README and architecture documentation after checking implementation and schema sources. Evaluation metrics remain pending; no tests or evals were run for this documentation-only change.
+- **Phase 5/6 follow-up, Copilot SDK: offline eval reporting.** Recalculated saved-token cost at the supplied Groq list rates, reported latency with only recorded retry waits removed, added saved-result failures/limits, and documented chat tables. Kept `results.jsonl` unchanged; no real LLM, tests, or evals were run.
+- **Phase 6, Copilot SDK: documentation.** Wrote README and architecture documentation after checking implementation and schema sources. At that initial documentation pass, evaluation metrics had not yet been added; no tests or evals were run for the documentation-only change.
 - **Phase 5 follow-up, Copilot SDK: eval rate-limit timeouts.** Extended the eval request deadline to cover configured Genie retries, logged and saved Retry-After values, and stopped the run for cooldowns of at least one hour. Verified with fake-provider rate-limit tests; no real LLM calls were made.
 - **Phase 5 follow-up, Copilot SDK: Jain eval diagnosis.** Corrected empty-cart diet scoring while preserving failures for actual disallowed dishes, added no-match/no-selection evidence, and recalculated saved-result costs offline. Verified with the fake LLM; no real LLM calls were made.
 - **Phase 5, Copilot SDK: resumable intent evals.** Added `evals/run_evals.py` with code-based expectation checks, temporary seeded SQLite, rate-limit handling, resumable JSONL results, and cost/token/latency reporting. Validated end-to-end with a fake LLM; the real-provider run remains for the user.

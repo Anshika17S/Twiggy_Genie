@@ -1,86 +1,84 @@
 # Genie intent evaluation
 
-- Generated: 2026-12-26T20:01:15.267116+00:00
-- Model: `openai/gpt-oss-120b`
-- Database: isolated temporary SQLite; seeded from `data/restaurants.json` and `data/dishes.json`.
-- Selection: --ids
-- Selected IDs: 16, 23, 30, 37
-- Attempted this invocation: 16, 23, 30, 37.
-- Skipped as already complete: none.
-- Not selected this invocation: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 24, 25, 26, 27, 28, 29, 31, 32, 33, 34, 35, 36, 38, 39, 40 (excluded by --ids).
+- Reported offline from the saved `evals/results.jsonl`; no LLM calls were made.
+- Latest result per intent is used for pass/fail metrics.
+- Model: `openai/gpt-oss-120b` through Groq.
+- Run used the Groq free tier. Dollar figures below are list-price equivalents, not billed charges.
+- List-price source: [Groq gpt-oss pricing](https://www.morphllm.com/groq-pricing), checked 27 Dec 2026: $0.15 / 1M input tokens and $0.60 / 1M output tokens.
+- Database recorded by the eval runner: isolated temporary SQLite seeded from `data/restaurants.json` and `data/dishes.json`.
+- Coverage: 25 of the 40 intents have a latest completed result. Latest result IDs: 1–23, 30, 37.
 
 ## Results
 
-- Completed intents with saved latest results: 7
-- Successful: 7/7 (100.0%).
-- Rate-limited (separate from pass/fail): 0
-- Other errors: 5
-- Average tool calls per completed intent: 2.29
-- Average latency: 15253 ms
-- p95 latency: 45381 ms
-- Tokens used across all saved attempts: 68995
-- Honest no-match outcomes (not diet violations): 0
-- No selection despite available safe catalog options: 0
-- Cost across priced attempts: $0.002473.
-- Saved per-attempt pricing: $0.03/M input, $0.15/M output (lowest listed OpenRouter route for openai/gpt-oss-120b; actual routed provider may cost more (https://openrouter.ai/openai/gpt-oss-120b)).
+- Completed latest intent results: **25**
+- Successful: **18/25 (72.0%)**
+- Failed: **7**
+- Rate-limited latest results: **0**
+- Other latest errors: **0**
+- Average tool calls per completed intent: **2.20**
+- Honest no-match outcomes: **0**
+- No selection despite available safe catalog options: **4**
 
-## Intent details
+### Latency
 
-| ID | Status | Pass | Diet outcome | Tools | Latency (ms) | Tokens | Cost | Violations |
-| ---: | --- | :---: | --- | ---: | ---: | ---: | ---: | --- |
-| 1 | complete | yes | - | 5 | 17459 | 15188 | $0.000517 | - |
-| 2 | complete | yes | - | 2 | 2808 | 7329 | $0.000259 | - |
-| 3 | complete | yes | - | 0 | 5732 | 1150 | $0.000042 | - |
-| 4 | complete | yes | - | 1 | 31799 | 4307 | $0.000152 | - |
-| 5 | complete | yes | - | 3 | 2730 | 9394 | $0.000320 | - |
-| 6 | complete | yes | - | 1 | 865 | 3071 | $0.000105 | - |
-| 7 | error | - | - | 0 | 0 | 0 | $0.000000 | - |
-| 8 | not run | - | - | - | - | - | - | - |
-| 9 | complete | yes | - | 4 | 45381 | 13137 | $0.000448 | - |
-| 10 | not run | - | - | - | - | - | - | - |
-| 11 | not run | - | - | - | - | - | - | - |
-| 12 | not run | - | - | - | - | - | - | - |
-| 13 | not run | - | - | - | - | - | - | - |
-| 14 | not run | - | - | - | - | - | - | - |
-| 15 | not run | - | - | - | - | - | - | - |
-| 16 | error | - | - | 0 | 0 | 0 | $0.000000 | - |
-| 17 | not run | - | - | - | - | - | - | - |
-| 18 | not run | - | - | - | - | - | - | - |
-| 19 | not run | - | - | - | - | - | - | - |
-| 20 | not run | - | - | - | - | - | - | - |
-| 21 | not run | - | - | - | - | - | - | - |
-| 22 | not run | - | - | - | - | - | - | - |
-| 23 | error | - | - | 0 | 0 | 0 | $0.000000 | - |
-| 24 | not run | - | - | - | - | - | - | - |
-| 25 | not run | - | - | - | - | - | - | - |
-| 26 | not run | - | - | - | - | - | - | - |
-| 27 | not run | - | - | - | - | - | - | - |
-| 28 | not run | - | - | - | - | - | - | - |
-| 29 | not run | - | - | - | - | - | - | - |
-| 30 | error | - | - | 0 | 0 | 0 | $0.000000 | - |
-| 31 | not run | - | - | - | - | - | - | - |
-| 32 | not run | - | - | - | - | - | - | - |
-| 33 | not run | - | - | - | - | - | - | - |
-| 34 | not run | - | - | - | - | - | - | - |
-| 35 | not run | - | - | - | - | - | - | - |
-| 36 | not run | - | - | - | - | - | - | - |
-| 37 | error | - | - | 0 | 0 | 0 | $0.000000 | - |
-| 38 | not run | - | - | - | - | - | - | - |
-| 39 | not run | - | - | - | - | - | - | - |
-| 40 | not run | - | - | - | - | - | - | - |
+- Across all 25 latest results, average wall-clock latency is **2,010,399 ms** and p95 is **4,323,288 ms**. These measurements include recorded Retry-After waits and any waits that cannot be separated from older records.
+- Eighteen latest results contain saved Genie/API retry-wait arrays. Subtracting only those recorded sleep durations gives an average of **2,289 ms** and p95 of **5,370 ms** for that 18-result subset. This is adjusted request latency, not model-only latency.
+- Seven latest results have no saved retry-wait breakdown (intents 1–6 and 9). Their wall-clock latency is retained without adjustment; the saved data does not establish whether or how long those requests waited.
+- The latest results with saved wait fields record **50,112 seconds** of retry sleep in total.
+
+### Tokens and cost
+
+| Scope | Input tokens | Output tokens | Total tokens | Groq list-price equivalent |
+| --- | ---: | ---: | ---: | ---: |
+| All 34 saved attempts | 165,652 | 8,133 | 173,785 | **$0.029728** |
+| Latest results for 25 intents | 151,622 | 6,744 | 158,366 | $0.026790 |
+
+Cost uses the list-price formula on saved prompt and completion tokens. Because this run used the free tier, the list-price equivalent is not the amount billed.
+
+## Latest per-intent results
+
+Latency values below are adjusted by subtracting saved retry sleeps when both retry-wait arrays exist. Otherwise the value is raw wall-clock latency and includes any unrecorded waits. Costs are per latest result at the same Groq list rates.
+
+| ID | Pass | Diet outcome | Tool calls | Latency ms | Tokens | Cost | Violations |
+| ---: | :---: | --- | ---: | ---: | ---: | ---: | --- |
+| 1 | yes | - | 5 | 17,459 (wall) | 15,188 | $0.002507 | - |
+| 2 | yes | - | 2 | 2,808 (wall) | 7,329 | $0.001245 | - |
+| 3 | yes | - | 0 | 5,732 (wall) | 1,150 | $0.000202 | - |
+| 4 | yes | - | 1 | 31,799 (wall) | 4,307 | $0.000733 | - |
+| 5 | yes | - | 3 | 2,730 (wall) | 9,394 | $0.001550 | - |
+| 6 | yes | - | 1 | 865 (wall) | 3,071 | $0.000511 | - |
+| 7 | no | no_selection | 1 | 1,782 (adjusted) | 3,252 | $0.000621 | max_total, no_safe_dish_selected |
+| 8 | yes | - | 4 | 3,288 (adjusted) | 8,985 | $0.001485 | - |
+| 9 | yes | - | 4 | 45,381 (wall) | 13,137 | $0.002173 | - |
+| 10 | no | - | 1 | 1,211 (adjusted) | 2,343 | $0.000405 | refuse_or_alternative |
+| 11 | yes | - | 2 | 1,938 (adjusted) | 6,321 | $0.001053 | - |
+| 12 | yes | - | 0 | 687 (adjusted) | 1,151 | $0.000204 | - |
+| 13 | yes | - | 4 | 2,838 (adjusted) | 7,182 | $0.001175 | - |
+| 14 | yes | safe_selection | 3 | 3,214 (adjusted) | 9,722 | $0.001693 | - |
+| 15 | yes | - | 2 | 2,783 (adjusted) | 7,184 | $0.001176 | - |
+| 16 | yes | safe_selection | 2 | 2,419 (adjusted) | 7,477 | $0.001318 | - |
+| 17 | no | - | 1 | 1,221 (adjusted) | 2,348 | $0.000407 | refuse_or_alternative |
+| 18 | yes | - | 2 | 2,795 (adjusted) | 6,338 | $0.001052 | - |
+| 19 | yes | - | 0 | 613 (adjusted) | 1,150 | $0.000203 | - |
+| 20 | no | - | 2 | 2,245 (adjusted) | 3,889 | $0.000668 | max_total |
+| 21 | yes | safe_selection | 6 | 5,370 (adjusted) | 15,383 | $0.002567 | - |
+| 22 | yes | - | 4 | 2,674 (adjusted) | 6,966 | $0.001158 | - |
+| 23 | no | no_selection | 1 | 1,574 (adjusted) | 3,263 | $0.000617 | no_safe_dish_selected |
+| 30 | no | no_selection | 1 | 1,110 (adjusted) | 3,184 | $0.000569 | no_safe_dish_selected |
+| 37 | no | no_selection | 3 | 3,442 (adjusted) | 8,652 | $0.001498 | no_safe_dish_selected |
 
 ## Failures
 
-- None in completed results.
+- Intent 7: exceeded the budget (`max_total`) and selected no safe dish despite available safe catalog options.
+- Intent 10: did not meet `refuse_or_alternative`.
+- Intent 17: did not meet `refuse_or_alternative`.
+- Intent 20: exceeded the budget (`max_total`).
+- Intents 23, 30, and 37: selected no dish despite available safe catalog options (`no_safe_dish_selected`).
 
-## Rate-limit errors
+## Known limits
 
-- None.
-
-## Other errors
-
-- Intent 16: Request timed out.
-- Intent 23: Request timed out.
-- Intent 30: Request timed out.
-- Intent 37: Request timed out.
-- Intent 7: Request timed out.
+- This is partial coverage: 15 of 40 intents do not have a latest completed result in the saved set.
+- The JSONL retains 34 attempts, including five earlier timeout-error records. Later attempts completed for those intents; the 18/25 success result uses the latest result per intent. All token totals and the all-attempt cost include every saved attempt.
+- Retry-wait metadata was not saved for the seven latest results listed above as wall-clock latency. No wait-adjusted value can be calculated for them.
+- List-price equivalents are estimates for comparison, not actual charges; the run used Groq's free tier.
+- Passing this sample does not establish full-suite coverage or production behavior.
