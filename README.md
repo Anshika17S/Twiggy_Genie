@@ -1,6 +1,17 @@
 # Twiggy_Genie
 ## Live URL: https://twiggy-genie-mzum.onrender.com
 
+## Demo login
+Email: demo@example.com  
+Password: demo1234
+
+## Note on the AI model
+The live demo uses openai/gpt-oss-20b on Groq's free tier. The evals were run with openai/gpt-oss-120b. Free-tier rate limits can make replies slow or show a "try again" message.
+
+## Voice ordering (Chrome and Edge)
+Press Mic, speak, check the text, then press Send. Turn "Replies aloud" on to hear Genie.
+Voice input may miss a very short "yes"; say "yes please", type it, or use the Yes button.
+
 > Twiggy Genie is a food-ordering app with diet- and allergen-aware restaurant search.<br>
 > Genie uses an OpenAI-compatible language model and authenticated MCP tools to manage a cart and preview an order.<br>
 > Code checks confirmation before placing orders; order progress is simulated from elapsed time.
@@ -157,9 +168,5 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the component, data-model, and orde
 - **Phase 3 follow-up, Copilot SDK: restore tracking after refresh.** Reused the authenticated, owner-scoped orders API to restore the latest order card on app entry and reconnect SSE only for nonterminal orders. Added latest-order isolation coverage to the temporary-SQLite web test.
 - **Phase 4, Copilot SDK: hardening trap coverage.** Added missing temporary-SQLite MCP and fake-LLM cases for normalized allergen aliases, Jain/egg restrictions, missing/expired confirmations, changed cart/prices, cross-user order access, catalog injection, and “ignore my allergy.” Existing guardrail implementations passed without code changes.
 
-## Demo login
-Email: demo@example.com
-Password: YOUR_DEMO_PASSWORD
 
-## Note on the AI model
-The live demo uses openai/gpt-oss-20b on Groq's free tier. The evals were run with openai/gpt-oss-120b. Free-tier rate limits can make replies slow or show a "try again" message.
+Voice input may miss a very short "yes"; say "yes please", type it, or use the Yes button.
