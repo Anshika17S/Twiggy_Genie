@@ -153,3 +153,10 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the component, data-model, and orde
 - **Phase 3 follow-up, Copilot SDK: live tracking.** Added bearer-authenticated SSE order tracking with owner checks and a short-lived database session per poll, a chat status card, plain-text reply guidance, and expanded tool activity. Validated in the Phase 3 smoke test with temporary SQLite.
 - **Phase 3 follow-up, Copilot SDK: restore tracking after refresh.** Reused the authenticated, owner-scoped orders API to restore the latest order card on app entry and reconnect SSE only for nonterminal orders. Added latest-order isolation coverage to the temporary-SQLite web test.
 - **Phase 4, Copilot SDK: hardening trap coverage.** Added missing temporary-SQLite MCP and fake-LLM cases for normalized allergen aliases, Jain/egg restrictions, missing/expired confirmations, changed cart/prices, cross-user order access, catalog injection, and “ignore my allergy.” Existing guardrail implementations passed without code changes.
+
+## Demo login
+Email: demo@example.com
+Password: YOUR_DEMO_PASSWORD
+
+## Note on the AI model
+The live demo uses openai/gpt-oss-20b on Groq's free tier. The evals were run with openai/gpt-oss-120b. Free-tier rate limits can make replies slow or show a "try again" message.
